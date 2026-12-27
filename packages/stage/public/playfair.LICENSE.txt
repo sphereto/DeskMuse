@@ -1,0 +1,2 @@
+Playfair Display, Copyright the Playfair Display Project Authors (https://github.com/clauseggers/Playfair).
+Licensed under the SIL Open Font License 1.1: https://openfontlicense.org

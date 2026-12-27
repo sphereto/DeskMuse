@@ -20,6 +20,7 @@ mod perception;
 mod plans;
 mod quick;
 mod selftest;
+mod startup;
 mod talk_key;
 mod voice;
 
@@ -61,6 +62,25 @@ struct Shared {
     ready: bool,
     /// A full-screen app is in front; the window is hidden.
     hidden: bool,
+    /// The loading window or the intro is still up.
+    held: bool,
+}
+
+fn stage_is_ready(app: &AppHandle) -> bool {
+    lock(app.state::<SharedState>().inner()).ready
+}
+
+/// Keeps her out of sight during startup. Letting go brings her in with a short arrival animation.
+fn hold_stage(app: &AppHandle, held: bool) {
+    let show = {
+        let mut shared = lock(app.state::<SharedState>().inner());
+        let was_held = std::mem::replace(&mut shared.held, held);
+        was_held && !held && shared.ready && !shared.hidden
+    };
+    if show && let Some(window) = app.get_webview_window(STAGE) {
+        let _ = window.eval("document.body.classList.add('arrive')");
+        let _ = window.show();
+    }
 }
 
 type SharedState = Arc<Mutex<Shared>>;
@@ -120,7 +140,7 @@ fn stage_ready(window: WebviewWindow, state: State<'_, SharedState>) {
     }
     let mut shared = lock(&state);
     shared.ready = true;
-    if !shared.hidden {
+    if !shared.hidden && !shared.held {
         let _ = window.show();
     }
 }
@@ -457,7 +477,13 @@ fn renderer_options(app: AppHandle) -> RendererOptions {
 /// Lets the renderer print to the terminal that started the app (errors would otherwise be invisible, because
 /// the Stage window has no developer tools in normal use).
 #[tauri::command]
-fn renderer_log(message: String) {
+fn renderer_log(app: AppHandle, message: String) {
+    // The renderer's own milestones drive the loading window.
+    if message.starts_with("renderer started") {
+        startup::step(&app, 40, "Loading Koharu’s model…");
+    } else if message.starts_with("character: ") {
+        startup::step(&app, 80, "Getting her ready…");
+    }
     eprintln!("[renderer] {message}");
 }
 
@@ -474,7 +500,7 @@ fn read_dev_model() -> Result<Response, String> {
 }
 
 /// See docs/measurements/asset-ledger.md for where it is from and what its license allows.
-const DEFAULT_MODEL: &[u8] = include_bytes!("../../../../characters/default-maid/model.vrm");
+const DEFAULT_MODEL: &[u8] = include_bytes!("../../../../characters/koharu/model.vrm");
 
 fn find_dev_model() -> Option<PathBuf> {
     if let Ok(explicit) = std::env::var("COMPANION_MODEL") {
@@ -567,7 +593,7 @@ fn build_companion(app: &AppHandle, focused: bool) -> Result<(), Box<dyn std::er
     // An ordinary window (frame, taskbar button, normal focus), unlike the Stage. Closing it only closes the
     // chat; she carries on living.
     WebviewWindowBuilder::new(app, COMPANION, WebviewUrl::App("companion.html".into()))
-        .title("Chat")
+        .title("DeskMuse")
         .focused(focused)
         .inner_size(380.0, 520.0)
         .min_inner_size(300.0, 300.0)
@@ -602,14 +628,14 @@ fn add_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // The Stage has no taskbar button and no frame, so the tray menu is the way to hide it or quit.
     let chat = MenuItem::with_id(app, "chat", "Chat\u{2026}", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Hide Stage", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Companion", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit DeskMuse", true, None::<&str>)?;
     let muted = saved_settings(app).voice_muted;
     let mute = CheckMenuItem::with_id(app, "mute", "Mute voice", true, muted, None::<&str>)?;
     app.manage(MuteItem(mute.clone()));
     let menu = Menu::with_items(app, &[&chat, &toggle, &mute, &quit])?;
     let toggle_item = toggle.clone();
     let mut builder = TrayIconBuilder::new()
-        .tooltip("Desktop Companion")
+        .tooltip("DeskMuse")
         .menu(&menu)
         .on_menu_event(move |app, event| match event.id().as_ref() {
             "quit" => app.exit(0),
@@ -718,6 +744,11 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
             thread::sleep(Duration::from_millis(500));
             continue;
         }
+        // Not shown yet (startup): some platforms crash if click-through is set on a window never shown.
+        if lock(&shared).held {
+            thread::sleep(Duration::from_millis(50));
+            continue;
+        }
 
         if !click_through_initialized {
             if !lock(&shared).ready {
@@ -777,7 +808,7 @@ fn apply_visibility(window: &WebviewWindow, shared: &SharedState, hide: bool) {
     let ready = {
         let mut shared = lock(shared);
         shared.hidden = hide;
-        shared.ready
+        shared.ready && !shared.held
     };
     // Tell the renderer first so it can stop drawing before the window disappears.
     if logging() {
@@ -819,6 +850,11 @@ fn main() {
             engine_body_event,
             chat_send,
             listen::listen_start,
+            startup::startup_state,
+            startup::intro_ready,
+            startup::intro_painted,
+            startup::intro_reveal,
+            startup::intro_done,
             listen::listen_stop,
             ai_status,
             ai_settings_get,
@@ -876,7 +912,13 @@ fn main() {
             {
                 eprintln!("warning: cannot make {}: {e}", dir.display());
             }
+            if platform_win::autostart::is_enabled() == Some(true)
+                && let Err(e) = platform_win::autostart::set(true)
+            {
+                eprintln!("warning: {e}");
+            }
             open_stage(handle)?;
+            startup::begin(handle)?;
             talk_key::register(handle)?;
             if let Err(e) = add_tray(handle) {
                 eprintln!("warning: no tray icon, use Task Manager or COMPANION_AUTOQUIT_SECS to exit: {e}");

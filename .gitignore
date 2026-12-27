@@ -31,7 +31,7 @@ Thumbs.db
 !/assets-local/README.md
 *.vrm
 # Except the free model she ships with (license in docs/measurements/asset-ledger.md).
-!characters/default-maid/model.vrm
+!characters/koharu/model.vrm
 *.fbx
 *.psd
 *.blend

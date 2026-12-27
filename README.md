@@ -1,4 +1,7 @@
-# Desktop Companion (working title)
+# DeskMuse
+
+*Your virtual companion.* Koharu lives on your Windows desktop: she talks and listens, keeps your reminders and
+lists, tells you the time and weather, and opens your apps.
 
 A Windows desktop virtual AI companion: a configurable 3D VRM character who lives on your desktop with an
 ongoing simulated life (needs, emotions, habits, memory) and uses an AI model as one of her faculties.
@@ -15,7 +18,7 @@ ongoing simulated life (needs, emotions, habits, memory) and uses an AI model as
 | `crates/` | Rust engine crates (Tauri-agnostic): `sim` (simulation core), `engine-cli` (headless host), a CI placeholder |
 | `apps/` | The Tauri app: the Stage window today, the Companion window later |
 | `packages/` | TypeScript packages: the Stage renderer today; UI and generated contracts later |
-| `characters/` | Character packs (data only, no large binaries). `default-maid` holds draft profile data |
+| `characters/` | Character packs (data only, no large binaries). `koharu` holds draft profile data |
 | `scripts/` | One-command local checks that mirror CI |
 | `assets-local/` | **Git-ignored.** Local models and large assets. See ADR-0031 |
 

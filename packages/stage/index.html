@@ -9,6 +9,16 @@
       html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
       canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
       #debug { pointer-events: none; }
+      /* How she comes in after startup: from the feet up, with a little of the intro's glitch. */
+      .arrive canvas { animation: arrive 1s ease-out; }
+      @keyframes arrive {
+        0% { clip-path: inset(100% 0 0 0); opacity: 0.3; }
+        25% { transform: translateX(10px); }
+        35% { transform: translateX(-7px); }
+        55% { transform: translateX(3px); }
+        65% { transform: none; }
+        100% { clip-path: inset(0 0 0 0); opacity: 1; }
+      }
     </style>
   </head>
   <body>

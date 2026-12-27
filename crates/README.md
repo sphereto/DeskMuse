@@ -27,14 +27,14 @@ Try it:
 
 ```
 cargo run -p engine-cli -- simulate \
-  --profile characters/default-maid/profile/simulation.json \
+  --profile characters/koharu/profile/simulation.json \
   --schedule crates/engine-cli/fixtures/demo-schedule.json --days 7
 ```
 
 ```
 cargo run -p engine-cli -- life \
-  --profile characters/default-maid/profile/simulation.json \
-  --activities characters/default-maid/profile/activities.json --hours 2 --seed 1
+  --profile characters/koharu/profile/simulation.json \
+  --activities characters/koharu/profile/activities.json --hours 2 --seed 1
 ```
 
 Planned crates (names are suggestions): `runtime`, `sim`, `activities`, `director`, `memory`, `perception`,

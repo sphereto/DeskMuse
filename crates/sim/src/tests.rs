@@ -52,7 +52,7 @@ fn assert_close(a: f64, b: f64) {
 
 #[test]
 fn shipped_draft_profile_loads_and_is_valid() {
-    let text = include_str!("../../../characters/default-maid/profile/simulation.json");
+    let text = include_str!("../../../characters/koharu/profile/simulation.json");
     let profile = SimProfile::from_json(text).expect("draft profile should be valid");
     assert!(!profile.needs.is_empty());
     assert!(!profile.emotions.is_empty());

@@ -31,7 +31,7 @@ mod imp {
     /// The command Windows should run: this program, in quotes because folders often have spaces.
     fn command() -> Result<String, String> {
         let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
-        Ok(format!("\"{}\"", exe.display()))
+        Ok(format!("\"{}\" --autostart", exe.display()))
     }
 
     fn stored() -> Option<String> {
@@ -61,7 +61,12 @@ mod imp {
     pub fn is_enabled() -> Option<bool> {
         let wanted = command().ok()?;
         // Windows paths ignore letter case.
-        Some(stored().is_some_and(|s| s.eq_ignore_ascii_case(&wanted)))
+        // An entry made before the flag existed still counts.
+        let older = wanted.trim_end_matches(" --autostart").to_string();
+        Some(
+            stored()
+                .is_some_and(|s| s.eq_ignore_ascii_case(&wanted) || s.eq_ignore_ascii_case(&older)),
+        )
     }
 
     pub fn set(enabled: bool) -> Result<(), String> {

@@ -6,6 +6,8 @@ import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionPr
 import { LOOPING, type ClipLayer, type ClipSlot } from "./clips";
 import { TARGET_HEIGHT_M } from "./character";
 import { EXPRESSIONS } from "./reactions";
+import { handPose } from "./hands";
+import { stance } from "./stance";
 
 /** Pairs of humanoid bones that form the hit-map capsules, with a radius in meters at the model's natural scale. */
 const BODY_PAIRS: Array<[VRMHumanBoneName, VRMHumanBoneName, number]> = [
@@ -22,8 +24,10 @@ const BODY_PAIRS: Array<[VRMHumanBoneName, VRMHumanBoneName, number]> = [
   ["rightLowerLeg", "rightFoot", 0.07],
 ];
 
-/** How far the upper arms drop from the T-pose, in radians (about 66 degrees). */
-const ARM_DROP = 1.15;
+/** How far the upper arms drop from the T-pose, in radians (about 76 degrees), so the hands rest by her sides. */
+const ARM_DROP = 1.33;
+/** A straight arm looks stiff: the elbows bend a little, bringing the hands slightly forward (radians). */
+const ELBOW_EASE = 0.22;
 /** Walk cycle sizes, in radians (bones) and fractions of leg length (bob). */
 const LEG_SWING = 0.5;
 const KNEE_BEND = 0.7;
@@ -52,15 +56,21 @@ const MAX_PHYSICS_ELAPSED_S = 0.1;
 const POSED_BONES: VRMHumanBoneName[] = [
   "head",
   "neck",
+  "hips",
+  "leftFoot",
+  "rightFoot",
   "spine",
   "chest",
   "leftUpperArm",
   "rightUpperArm",
+  "leftLowerArm",
   "rightLowerArm",
   "leftUpperLeg",
   "rightUpperLeg",
   "leftLowerLeg",
   "rightLowerLeg",
+  ...handPose("left", 1, 0).map((h) => h.bone),
+  ...handPose("right", 1, 0).map((h) => h.bone),
 ];
 const POSED: ReadonlySet<string> = new Set(POSED_BONES);
 
@@ -200,11 +210,13 @@ export class VrmCharacter implements Character {
     const head = humanoid.getNormalizedBoneNode("head");
     const neck = humanoid.getNormalizedBoneNode("neck");
     const { emote, slump, idle } = input;
+    const standing = Math.max(0, 1 - input.walk.blend - input.sit - input.floorSit - slump);
+    const pose = stance(input.time, standing);
     if (head) {
       head.rotation.set(
         input.gaze.pitch * 0.35 + emote.headPitch * 0.7 + SLUMP_HEAD * slump + idle.headPitch * 0.7,
         input.gaze.yaw * 0.35 + emote.headYaw * 0.7 + idle.headYaw * 0.7,
-        idle.headRoll * 0.7,
+        idle.headRoll * 0.7 + pose.headRoll,
       );
     }
     if (neck) {
@@ -225,23 +237,46 @@ export class VrmCharacter implements Character {
 
     // A wave: the right arm is up (above), and the forearm swings from the elbow.
     const forearm = humanoid.getNormalizedBoneNode("rightLowerArm");
-    if (forearm) forearm.rotation.set(0, 0, emote.wave * (-WAVE_BEND + WAVE_SWING * emote.swing));
+    if (forearm) {
+      forearm.rotation.set(0, ELBOW_EASE * (1 - emote.wave), emote.wave * (-WAVE_BEND + WAVE_SWING * emote.swing));
+    }
+    const otherForearm = humanoid.getNormalizedBoneNode("leftLowerArm");
+    if (otherForearm) otherForearm.rotation.set(0, -ELBOW_EASE, 0);
+
+    // Hands: the waving one opens out.
+    for (const hand of [...handPose("left", 1, input.time), ...handPose("right", 1 - emote.wave, input.time)]) {
+      humanoid.getNormalizedBoneNode(hand.bone)?.rotation.set(0, hand.y, hand.z);
+    }
 
     // A weight shift: the hips move sideways and the legs lean back the other way, so the feet stay where they are.
     const hips = humanoid.getNormalizedBoneNode("hips");
     if (hips && this.hipsRest) {
       // A 0.x model is turned round inside, so sideways is mirrored too.
-      hips.position.x = this.hipsRest.x + (this.mirror * idle.hipsShift) / this.scale;
+      hips.position.x = this.hipsRest.x + (this.mirror * (idle.hipsShift + pose.shift)) / this.scale;
     }
-    const lean = -idle.hipsShift / LEG_LENGTH_M;
-    for (const name of ["leftUpperLeg", "rightUpperLeg"] as const) {
-      const leg = humanoid.getNormalizedBoneNode(name);
-      if (leg) leg.rotation.z = lean;
+    const lean = -(idle.hipsShift + pose.shift) / LEG_LENGTH_M;
+    // The legs hang from the hips, so they undo the hips' tilt to stay under her.
+    for (const side of ["left", "right"] as const) {
+      const leg = humanoid.getNormalizedBoneNode(`${side}UpperLeg`);
+      const knee = humanoid.getNormalizedBoneNode(`${side}LowerLeg`);
+      const foot = humanoid.getNormalizedBoneNode(`${side}Foot`);
+      const bend = pose.bend[side];
+      if (leg) {
+        leg.rotation.z = lean - pose.hipRoll;
+        leg.rotation.x -= bend;
+      }
+      if (knee) knee.rotation.x += 2 * bend;
+      if (foot) foot.rotation.set(-bend, 0, -lean);
+    }
+    if (hips) {
+      hips.rotation.set(0, 0, pose.hipRoll);
+      // `applyWalk` set the height afresh above, so this does not add up.
+      hips.position.y -= pose.drop / this.scale;
     }
 
     // Breathing: a slight chest lift. Asleep, the whole spine folds forward as well.
     const spine = humanoid.getNormalizedBoneNode("spine");
-    if (spine) spine.rotation.set(SLUMP_SPINE * slump, 0, idle.spineRoll);
+    if (spine) spine.rotation.set(SLUMP_SPINE * slump, 0, idle.spineRoll + pose.spineRoll);
     const chest = humanoid.getNormalizedBoneNode("chest") ?? spine;
     if (chest) chest.rotation.x = -input.breath * 0.015 + idle.chestPitch + (chest === spine ? SLUMP_SPINE * slump : 0);
 

@@ -1,0 +1,14 @@
+# DeskMuse branding and startup
+
+Status: built. Checked on Linux. Not yet run on Windows.
+
+- The app is **DeskMuse**, "your virtual companion". The default character is **Koharu** (`characters/koharu`).
+- The internal ID stays `dev.companion.stage`, so settings, memory and speech files are kept.
+- A small **loading window** follows the real loading steps and closes as soon as they are done (at least half a
+  second).
+- Then the **sky glitch intro** (`packages/stage/public/intro.html`, made from the supplied loading screen). It is
+  only for looks: a click or Esc skips it. It does not play when Windows starts the app (`--autostart`), over a
+  full-screen app, or with `COMPANION_NO_INTRO=1`.
+- The wordmark uses Playfair Display (SIL Open Font License).
+
+Not done yet: logo and app icon.

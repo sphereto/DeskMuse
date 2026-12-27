@@ -2,8 +2,8 @@
   "schemaVersion": 0,
   "packVersion": "0.0.1",
   "engineMin": "0.0.0",
-  "id": "default-maid",
-  "name": "Default Maid",
+  "id": "koharu",
+  "name": "Koharu",
   "capabilityLevel": 0,
   "model": { "file": "model.vrm", "variants": [] },
   "note": "Draft manifest. The model file is not part of the repository."

@@ -40,10 +40,10 @@ license summary).
 ## Getting a Windows test build
 
 - **On your machine:** `./scripts/package-windows.ps1` (add `-Profile release` for the optimized build). It
-  produces `dist-windows/DesktopCompanion-test.zip` with `stage-app.exe`, `run-stage.ps1` and a README.
+  produces `dist-windows/DeskMuse-test.zip` with `stage-app.exe`, `run-stage.ps1` and a README.
 - **From GitHub:** push to `main` or open a pull request; the "ci" run builds it when code changed. To build by
   hand, open Actions, choose "windows", Run workflow (pick debug or release). Either way, download
-  "DesktopCompanion-test-windows" from the run's Artifacts.
+  "DeskMuse-test-windows" from the run's Artifacts.
 - The debug build opens a console window with logs; the release build has no console.
 
 ## Running the Stage (Slice 1)
@@ -54,7 +54,7 @@ pnpm stage:dev                 # Tauri app with hot reload; she appears bottom-r
 pnpm web:dev                   # just the renderer in a browser tab: http://localhost:1420/?debug=1
 ```
 
-- Quit from the tray icon (menu: Quit Companion). The Stage has no frame and no taskbar button.
+- Quit from the tray icon (menu: Quit DeskMuse). The Stage has no frame and no taskbar button.
 - `COMPANION_LOG=1` prints what the native side is doing (click-through changes, hit-map updates). Renderer
   errors always print to the terminal.
 - `COMPANION_AUTOQUIT_SECS=30` makes the app exit by itself.

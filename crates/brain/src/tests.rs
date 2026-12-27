@@ -1,7 +1,7 @@
 use super::*;
 
-const SIM_JSON: &str = include_str!("../../../characters/default-maid/profile/simulation.json");
-const ACT_JSON: &str = include_str!("../../../characters/default-maid/profile/activities.json");
+const SIM_JSON: &str = include_str!("../../../characters/koharu/profile/simulation.json");
+const ACT_JSON: &str = include_str!("../../../characters/koharu/profile/activities.json");
 
 fn profiles() -> (SimProfile, ActivitiesProfile) {
     let sim = SimProfile::from_json(SIM_JSON).expect("sim profile");

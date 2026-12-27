@@ -3,6 +3,7 @@
 
     python scripts/app_test.py --exe path/to/stage-app.exe --out test-results [--speech]
 
+Every check must pass: the CI machine has been seen to support them all. On Linux, set COMPANION_FAKE_VOICE=1.
 Needs a debug build (the scripted steps are ignored by release builds). `--speech` downloads whisper.cpp and its
 model, so that speech recognition is tried on a generated voice.
 """
@@ -125,9 +126,11 @@ def main():
     with open(log_path, "wb") as log:
         app = subprocess.Popen([args.exe], env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
-            time.sleep(12)
+            time.sleep(5)
+            screenshot(out / "0-intro.png")
+            time.sleep(9)
             screenshot(out / "1-started.png")
-            time.sleep(25)
+            time.sleep(23)
             screenshot(out / "2-after-commands.png")
             if WINDOWS:
                 notepad_opened = not had_notepad and notepad_is_running()
@@ -146,28 +149,30 @@ def main():
 
     text = log_path.read_text(encoding="utf-8", errors="replace")
     low = text.lower()
-    # (what, passed, must it pass?)
+    # (what, passed)
     checks = [
-        ("the app started", "[engine] started" in text, True),
-        ("it did not crash", "panicked" not in text, True),
-        ("a sum was answered", "that's 180" in low, True),
-        ("a list item was added", "milk" in low and "to your list" in low, True),
-        ("a timer was set", "set a 5 minute timer\" ->" in low, True),
-        ("her window drew a speech bubble", "[renderer] says:" in text, False),
-        ("the Windows voice spoke", "[voice] speaking" in text, False),
-        ("the talk key reached the app", "[talk] key down" in text, False),
+        ("the app started", "[engine] started" in text),
+        ("it did not crash", "panicked" not in text),
+        ("the intro played", "[startup] intro playing" in text),
+        ("startup finished", "[startup] finished" in text and "intro skipped" not in text),
+        ("a sum was answered", "that's 180" in low),
+        ("a list item was added", "milk" in low and "to your list" in low),
+        ("a timer was set", "set a 5 minute timer\" ->" in low),
+        ("her window drew a speech bubble", "[renderer] says:" in text),
+        ("the Windows voice spoke", "[voice] speaking" in text),
+        ("the talk key reached the app", "[talk] key down" in text),
     ]
     if WINDOWS:
-        checks.append(("Notepad really opened", notepad_opened, False))
+        checks.append(("Notepad really opened", notepad_opened))
     if speech_problem is None:
         checks += [
-            ("speech recognition heard the list item", any("oranges" in l and "to your list" in l for l in low.splitlines()), False),
-            ("speech recognition heard the timer", any("[selftest] heard" in l and "timer" in l.lower() for l in text.splitlines()), False),
+            ("speech recognition heard the list item", any("oranges" in l and "to your list" in l for l in low.splitlines())),
+            ("speech recognition heard the timer", any("[selftest] heard" in l and "timer" in l.lower() for l in text.splitlines())),
         ]
 
     lines = ["### App test", ""]
-    for what, passed, required in checks:
-        result = "pass" if passed else ("**FAIL**" if required else "not working here")
+    for what, passed in checks:
+        result = "pass" if passed else "**FAIL**"
         lines.append(f"- {what}: {result}")
     if speech_problem is not None:
         lines.append(f"- speech recognition: skipped ({speech_problem})")
@@ -180,7 +185,7 @@ def main():
     if "GITHUB_STEP_SUMMARY" in os.environ:
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as file:
             file.write(summary)
-    return 1 if any(required and not passed for _, passed, required in checks) else 0
+    return 0 if all(passed for _, passed in checks) else 1
 
 
 if __name__ == "__main__":

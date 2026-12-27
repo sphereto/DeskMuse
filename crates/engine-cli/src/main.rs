@@ -1,12 +1,12 @@
 //! `engine-cli`: runs the engine without any window (ADR-0004).
 //!
 //! ```text
-//! engine-cli simulate --profile characters/default-maid/profile/simulation.json \
+//! engine-cli simulate --profile characters/koharu/profile/simulation.json \
 //!                     --schedule crates/engine-cli/fixtures/demo-schedule.json \
 //!                     --days 7 --sample-minutes 180
 //!
-//! engine-cli life --profile characters/default-maid/profile/simulation.json \
-//!                 --activities characters/default-maid/profile/activities.json --hours 2 --seed 1
+//! engine-cli life --profile characters/koharu/profile/simulation.json \
+//!                 --activities characters/koharu/profile/activities.json --hours 2 --seed 1
 //! ```
 
 mod schedule;

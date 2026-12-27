@@ -8,7 +8,7 @@ interface ReactionDef {
   kind: string;
 }
 const profile = JSON.parse(
-  readFileSync(new URL("../../../characters/default-maid/profile/activities.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../../../characters/koharu/profile/activities.json", import.meta.url), "utf8"),
 ) as { reactions: { poke: ReactionDef[]; pat: ReactionDef; wake: ReactionDef; landing: ReactionDef[]; talk: ReactionDef } };
 
 describe("envelope", () => {

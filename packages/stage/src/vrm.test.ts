@@ -213,7 +213,7 @@ describe("the model she ships with (VRM 0.x)", () => {
     // It has textures, which the loader decodes through browser globals. Node has none; the pose does not need them.
     vi.stubGlobal("self", globalThis);
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
-    const file = readFileSync(new URL("../../../characters/default-maid/model.vrm", import.meta.url));
+    const file = readFileSync(new URL("../../../characters/koharu/model.vrm", import.meta.url));
     const bytes = file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
     const character = await VrmCharacter.fromBuffer(bytes);
     character.update({
@@ -228,7 +228,7 @@ describe("the model she ships with (VRM 0.x)", () => {
       ...CALM,
     });
     // Arm segments run downward: each starts higher than it ends.
-    const arms = character.segments().filter((s) => Math.abs(s.a.x) > 0.08 && s.a.y > 0.8 && s.radius < 0.08);
+    const arms = character.segments().filter((s) => Math.abs(s.a.x) > 0.05 && s.a.y > 0.8 && s.radius < 0.08);
     expect(arms.length).toBeGreaterThanOrEqual(4);
     for (const arm of arms) expect(arm.b.y).toBeLessThan(arm.a.y);
 
@@ -269,7 +269,7 @@ describe("VrmCharacter clips", () => {
     });
   const shipped = () => {
     vi.stubGlobal("self", globalThis); // the texture loader looks for it
-    const file = readFileSync(new URL("../../../characters/default-maid/model.vrm", import.meta.url));
+    const file = readFileSync(new URL("../../../characters/koharu/model.vrm", import.meta.url));
     return file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer;
   };
   const handHeight = (character: VrmCharacter) => {

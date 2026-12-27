@@ -33,9 +33,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 // The default character's data is baked into the program for now. Loading characters from disk comes with the
 // character pack work (ADR-0032).
-const SIM_JSON: &str = include_str!("../../../../characters/default-maid/profile/simulation.json");
-const ACTIVITIES_JSON: &str =
-    include_str!("../../../../characters/default-maid/profile/activities.json");
+const SIM_JSON: &str = include_str!("../../../../characters/koharu/profile/simulation.json");
+const ACTIVITIES_JSON: &str = include_str!("../../../../characters/koharu/profile/activities.json");
 
 /// What the Stage reports about the user's hands on her. Positions are Stage pixels; `y` is height above the floor.
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
@@ -290,7 +289,7 @@ pub fn spawn(app: AppHandle) -> Result<EngineHandle, String> {
     })
 }
 
-const PERSONA_JSON: &str = include_str!("../../../../characters/default-maid/profile/persona.json");
+const PERSONA_JSON: &str = include_str!("../../../../characters/koharu/profile/persona.json");
 
 /// Everything the engine thread needs to use an AI provider: the decision logic, the worker's mailbox and where the
 /// ledger is saved.

@@ -3,8 +3,8 @@
 #   ./scripts/package-windows.ps1                  # debug build: shows a console with logs (best for testing)
 #   ./scripts/package-windows.ps1 -Profile release # optimized build: no console window
 #
-# Output: dist-windows/DesktopCompanion-test/   (stage-app.exe, run-stage.ps1, README.txt)
-#         dist-windows/DesktopCompanion-test.zip
+# Output: dist-windows/DeskMuse-test/   (stage-app.exe, run-stage.ps1, README.txt)
+#         dist-windows/DeskMuse-test.zip
 param(
     [ValidateSet("debug", "release")]
     [string]$Profile = "debug"
@@ -33,14 +33,14 @@ finally {
 $exe = Join-Path $root "apps/stage/src-tauri/target/$Profile/stage-app.exe"
 if (-not (Test-Path $exe)) { throw "expected $exe but it was not built" }
 
-$out = Join-Path $root "dist-windows/DesktopCompanion-test"
+$out = Join-Path $root "dist-windows/DeskMuse-test"
 if (Test-Path $out) { Remove-Item $out -Recurse -Force }
 New-Item -ItemType Directory -Path $out | Out-Null
 Copy-Item $exe (Join-Path $out "stage-app.exe")
 
 @'
 # Starts the Stage with logging and the debug overlay switched on.
-# Quit from the tray icon (right-click, Quit Companion), or press Ctrl+C in this window.
+# Quit from the tray icon (right-click, Quit DeskMuse), or press Ctrl+C in this window.
 $env:COMPANION_LOG = "1"      # print click-through changes and hit-map updates
 $env:COMPANION_DEBUG = "1"    # green outline of where she can be clicked, plus fps and render tier
 # $env:COMPANION_QUALITY = "low"                 # low | medium | high
@@ -50,7 +50,7 @@ $env:COMPANION_DEBUG = "1"    # green outline of where she can be clicked, plus 
 '@ | Set-Content -Path (Join-Path $out "run-stage.ps1") -Encoding UTF8
 
 @"
-Desktop Companion, Stage test build ($Profile)
+DeskMuse test build ($Profile)
 ==============================================
 
 Start it:  right-click run-stage.ps1, "Run with PowerShell"   (or run stage-app.exe directly)
@@ -73,7 +73,7 @@ next to the project.
 If something is wrong, copy the text from the console window (and say what you saw on screen).
 "@ | Set-Content -Path (Join-Path $out "README.txt") -Encoding UTF8
 
-$zip = Join-Path $root "dist-windows/DesktopCompanion-test.zip"
+$zip = Join-Path $root "dist-windows/DeskMuse-test.zip"
 if (Test-Path $zip) { Remove-Item $zip -Force }
 Compress-Archive -Path (Join-Path $out "*") -DestinationPath $zip
 
