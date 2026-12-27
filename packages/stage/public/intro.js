@@ -6,7 +6,23 @@
   const finish = () => invoke?.("intro_done");
   addEventListener("pointerdown", finish);
   addEventListener("keydown", (e) => e.key === "Escape" && finish());
+  const log = (message) => invoke("renderer_log", { message });
+  // Which graphics will draw this. Without a graphics card the animation takes the whole processor.
+  const graphics = () => {
+    const gl = document.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
+    if (!gl) return { name: "software only", fast: false };
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+    return { name, fast: !/swiftshader|basic render|llvmpipe|software/i.test(name) };
+  };
   try {
+    const { name, fast } = graphics();
+    await log(`intro graphics: ${name}`);
+    if (!fast && !(await invoke("intro_forced"))) {
+      await log("intro skipped: no graphics card");
+      await finish();
+      return;
+    }
     const bytes = await invoke("read_dev_model");
     await window.__load(new File([bytes], "model.vrm"));
     if (!document.querySelector(".loaded")) throw new Error("the model did not load");
@@ -27,7 +43,7 @@
     await invoke("intro_reveal");
     await after(1600);
   } catch (error) {
-    await invoke?.("renderer_log", { message: `intro skipped: ${String(error)}` });
+    await log(`intro skipped: ${String(error)}`);
   }
   await finish();
 })();

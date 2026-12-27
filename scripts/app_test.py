@@ -153,8 +153,9 @@ def main():
     checks = [
         ("the app started", "[engine] started" in text),
         ("it did not crash", "panicked" not in text),
-        ("the intro played", "[startup] intro playing" in text),
-        ("startup finished", "[startup] finished" in text and "intro skipped" not in text),
+        ("the intro played, or was skipped for lack of a graphics card",
+         "[startup] intro playing" in text or "intro skipped: no graphics card" in text),
+        ("startup finished cleanly", "[startup] finished" in text and "ran out of time" not in text),
         ("a sum was answered", "that's 180" in low),
         ("a list item was added", "milk" in low and "to your list" in low),
         ("a timer was set", "set a 5 minute timer\" ->" in low),
@@ -176,7 +177,7 @@ def main():
         lines.append(f"- {what}: {result}")
     if speech_problem is not None:
         lines.append(f"- speech recognition: skipped ({speech_problem})")
-    notes = [l for l in text.splitlines() if l.startswith(("warning:", "[selftest]")) or "panicked" in l]
+    notes = [l for l in text.splitlines() if l.startswith(("warning:", "[selftest]", "[renderer] intro")) or "panicked" in l]
     if notes:
         lines += ["", "```", *notes[:40], "```"]
     summary = "\n".join(lines) + "\n"

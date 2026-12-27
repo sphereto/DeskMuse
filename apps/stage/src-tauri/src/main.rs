@@ -855,6 +855,7 @@ fn main() {
             startup::intro_painted,
             startup::intro_reveal,
             startup::intro_done,
+            startup::intro_forced,
             listen::listen_stop,
             ai_status,
             ai_settings_get,

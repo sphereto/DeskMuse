@@ -106,7 +106,10 @@ fn supervise(app: &AppHandle) {
         return finish(app);
     }
     std::thread::sleep(INTRO_LIMIT);
-    finish(app);
+    if !is_finished(app) {
+        eprintln!("warning: the intro ran out of time");
+        finish(app);
+    }
 }
 
 fn open_intro(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
@@ -136,8 +139,17 @@ fn open_intro(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn is_finished(app: &AppHandle) -> bool {
+    *app.state::<Startup>()
+        .finished
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+}
+
 fn close(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
+        // Hidden first, so it leaves the screen even if closing is slow.
+        let _ = window.hide();
         let _ = window.destroy();
     }
 }
@@ -172,7 +184,7 @@ pub fn intro_ready(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn intro_painted(app: AppHandle) {
+pub async fn intro_painted(app: AppHandle) {
     if crate::logging() {
         eprintln!("[startup] intro playing");
     }
@@ -180,8 +192,14 @@ pub fn intro_painted(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn intro_reveal(app: AppHandle) {
+pub async fn intro_reveal(app: AppHandle) {
     crate::hold_stage(&app, false);
+}
+
+/// Plays the intro even without a graphics card (for trying it on such a machine).
+#[tauri::command]
+pub fn intro_forced() -> bool {
+    std::env::var_os("COMPANION_FORCE_INTRO").is_some()
 }
 
 #[tauri::command]

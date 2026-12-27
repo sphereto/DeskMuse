@@ -8,7 +8,8 @@ Status: built. Checked on Linux. Not yet run on Windows.
   second).
 - Then the **sky glitch intro** (`packages/stage/public/intro.html`, made from the supplied loading screen). It is
   only for looks: a click or Esc skips it. It does not play when Windows starts the app (`--autostart`), over a
-  full-screen app, or with `COMPANION_NO_INTRO=1`.
+  full-screen app, without a graphics card (`COMPANION_FORCE_INTRO=1` overrides this), or with
+  `COMPANION_NO_INTRO=1`. CI machines have no graphics card, so CI does not check how the intro looks.
 - The wordmark uses Playfair Display (SIL Open Font License).
 
 Not done yet: logo and app icon.
