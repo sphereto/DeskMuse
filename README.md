@@ -1,3 +1,5 @@
+<img src="docs/brand/icon.png" alt="" width="96" />
+
 # DeskMuse
 
 *Your virtual companion.* Koharu lives on your Windows desktop: she talks and listens, keeps your reminders and
