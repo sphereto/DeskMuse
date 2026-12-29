@@ -275,6 +275,7 @@ struct HerView {
     always_on_top: bool,
     voice_muted: bool,
     weather_city: String,
+    talk_key: &'static str,
     /// `None` where "start with Windows" does not exist.
     start_with_windows: Option<bool>,
     can_save: bool,
@@ -293,6 +294,7 @@ struct HerChoices {
     always_on_top: bool,
     voice_muted: bool,
     weather_city: String,
+    talk_key: String,
 }
 
 /// A full-screen app is in front.
@@ -327,6 +329,7 @@ fn her_get(app: AppHandle) -> HerView {
         gravity: settings.gravity,
         life_simulation: settings.life_simulation,
         size: settings.size(),
+        talk_key: settings.talk_key(),
         always_on_top: settings.always_on_top,
         voice_muted: settings.voice_muted,
         weather_city: settings.weather_city,
@@ -347,6 +350,7 @@ fn her_set(
 ) -> Result<(), String> {
     let mut settings = saved_settings(&app);
     let old_size = settings.size();
+    let old_key = settings.talk_key();
     settings.gravity = choices.gravity;
     settings.life_simulation = choices.life_simulation;
     settings.size = choices.size;
@@ -354,6 +358,12 @@ fn her_set(
     settings.always_on_top = choices.always_on_top;
     settings.voice_muted = choices.voice_muted;
     settings.weather_city = choices.weather_city.trim().chars().take(80).collect();
+    settings.talk_key = choices.talk_key;
+    settings.talk_key = settings.talk_key().into();
+    // Before saving, so a key another program owns is never saved.
+    if settings.talk_key() != old_key {
+        talk_key::change(&app, old_key, settings.talk_key())?;
+    }
     if let Some(path) = file.0.as_deref() {
         settings
             .save(path)
@@ -920,7 +930,7 @@ fn main() {
             }
             open_stage(handle)?;
             startup::begin(handle)?;
-            talk_key::register(handle)?;
+            talk_key::register(handle, saved_settings(handle).talk_key())?;
             if let Err(e) = add_tray(handle) {
                 eprintln!("warning: no tray icon, use Task Manager or COMPANION_AUTOQUIT_SECS to exit: {e}");
             }

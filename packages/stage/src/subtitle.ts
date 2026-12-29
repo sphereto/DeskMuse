@@ -84,7 +84,9 @@ const PAD = 14;
 /** The little pointer toward her, and the room around the bubble for its shadow. */
 const TAIL = 12;
 const SHADOW = 8;
-const FONT = `600 ${FONT_PX}px "Segoe UI", system-ui, -apple-system, sans-serif`;
+const FONT = `600 ${FONT_PX}px Manrope, system-ui, sans-serif`;
+// A canvas does not ask for a font until it draws with it, so fetch it before her first line is measured.
+if (typeof document !== "undefined") void document.fonts?.load(FONT);
 /** From the head bone (near the middle of the head) to the tip of the tail. */
 const GAP_PX = 48;
 const MARGIN_PX = 12;

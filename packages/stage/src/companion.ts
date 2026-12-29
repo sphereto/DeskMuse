@@ -550,6 +550,7 @@ async function setUpHer(): Promise<void> {
   const autostart = $<HTMLInputElement>("autostart");
   const mute = $<HTMLInputElement>("mute");
   const city = $<HTMLInputElement>("city");
+  const talkKey = $<HTMLSelectElement>("talkkey");
   const message = $<HTMLElement>("hermsg");
   const fail = (error: unknown): void => {
     message.textContent = String(error);
@@ -566,6 +567,7 @@ async function setUpHer(): Promise<void> {
     onTop.checked = view.alwaysOnTop;
     mute.checked = view.voiceMuted;
     city.value = view.weatherCity;
+    talkKey.value = view.talkKey;
     autostart.checked = view.startWithWindows === true;
     autostart.disabled = view.startWithWindows === null;
     $<HTMLElement>("autonote").hidden = view.startWithWindows !== null;
@@ -583,10 +585,15 @@ async function setUpHer(): Promise<void> {
       alwaysOnTop: onTop.checked,
       voiceMuted: mute.checked,
       weatherCity: city.value,
+      talkKey: talkKey.value,
     };
-    invoke("her_set", { choices }).catch(fail);
+    invoke("her_set", { choices }).catch(async (error) => {
+      // Shows what is still in force, then why the change did not happen.
+      await load();
+      fail(error);
+    });
   };
-  for (const box of [gravity, life, onTop, mute, city, size]) box.addEventListener("change", apply);
+  for (const box of [gravity, life, onTop, mute, city, size, talkKey]) box.addEventListener("change", apply);
   size.addEventListener("input", showSize); // the number follows the slider; she resizes when it is let go
   autostart.addEventListener("change", () => {
     message.textContent = "";
@@ -612,6 +619,7 @@ interface HerView {
   alwaysOnTop: boolean;
   voiceMuted: boolean;
   weatherCity: string;
+  talkKey: string;
   startWithWindows: boolean | null;
   canSave: boolean;
   clipsFolder: string | null;

@@ -10,6 +10,7 @@ Status: built. Checked on Linux. Not yet run on Windows.
   only for looks: a click or Esc skips it. It does not play when Windows starts the app (`--autostart`), over a
   full-screen app, without a graphics card (`COMPANION_FORCE_INTRO=1` overrides this), or with
   `COMPANION_NO_INTRO=1`. CI machines have no graphics card, so CI does not check how the intro looks.
-- The wordmark uses Playfair Display (SIL Open Font License).
+- The name and tagline use Outfit Light; the app's text uses Manrope (both SIL Open Font License, bundled with their
+  licences in `packages/stage/public/`).
 
 Not done yet: logo and app icon.

@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chat</title>
     <style>
+      @font-face { font-family: Manrope; src: url(manrope.woff2); font-weight: 100 900; }
       :root {
         color-scheme: light dark;
         --bg: #faf7f5; --panel: #ffffff; --text: #2a2326; --muted: #8a7f84;
@@ -17,7 +18,7 @@
         }
       }
       html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
-        font: 15px/1.4 system-ui, "Segoe UI", sans-serif; }
+        font: 15px/1.4 Manrope, system-ui, sans-serif; }
       body { display: flex; flex-direction: column; }
       #log { flex: 1; overflow-y: auto; padding: 16px 16px 8px; display: flex; flex-direction: column; gap: 8px; }
       .empty { margin: auto; color: var(--muted); text-align: center; padding: 0 24px; }
@@ -115,6 +116,14 @@
       <label class="switch"><input id="ontop" type="checkbox" /> Always on top of other windows</label>
       <label class="switch"><input id="autostart" type="checkbox" /> Start with Windows</label>
       <label class="switch"><input id="mute" type="checkbox" /> Mute her voice</label>
+      <label for="talkkey">Talk key</label>
+      <select id="talkkey">
+        <option value="ctrl+alt+space">Ctrl + Alt + Space</option>
+        <option value="ctrl+shift+space">Ctrl + Shift + Space</option>
+        <option value="f9">F9</option>
+        <option value="off">Off</option>
+      </select>
+      <p class="note">Hold it anywhere, speak, then let go.</p>
       <label>City for weather <input id="city" type="text" maxlength="80" placeholder="City, Country" /></label>
       <p>Weather data by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo.com</a> (CC BY 4.0). Your city is sent there only when you ask.</p>
       <p id="autonote" class="note" hidden>Only available in the Windows app.</p>

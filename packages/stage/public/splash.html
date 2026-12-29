@@ -3,14 +3,15 @@
 <meta charset="utf-8" />
 <title>DeskMuse</title>
 <style>
-  @font-face { font-family: Muse; src: url(playfair.woff2); }
-  html, body { margin: 0; overflow: hidden; background: transparent; font-family: "Segoe UI", system-ui, sans-serif; user-select: none; }
+  @font-face { font-family: Outfit; src: url(outfit.woff2); font-weight: 100 900; }
+  @font-face { font-family: Manrope; src: url(manrope.woff2); font-weight: 100 900; }
+  html, body { margin: 0; overflow: hidden; background: transparent; font-family: Manrope, system-ui, sans-serif; user-select: none; }
   #card { position: absolute; left: 20px; top: 20px; width: 600px; height: 340px; overflow: hidden; border-radius: 14px; background: #fbfbfd; box-shadow: 0 8px 18px rgba(60, 70, 110, 0.35); }
   #card > * { position: absolute; transition: opacity 0.25s; }
   .leaving > * { opacity: 0; }
   img { right: -34px; top: 22px; height: 388px; }
-  h1 { left: 44px; top: 100px; margin: 0; font: italic 60px/1.2 Muse, serif; color: #15161c; }
-  p { left: 46px; top: 174px; margin: 0; font-size: 13px; color: #6d7385; }
+  h1 { left: 44px; top: 100px; margin: 0; font: 300 60px/1.2 Outfit, sans-serif; color: #15161c; }
+  p { left: 46px; top: 174px; margin: 0; font: 300 15px Outfit, sans-serif; color: #6d7385; }
   #bar { left: 44px; top: 286px; width: 250px; height: 2px; background: #eee3ea; }
   #fill { height: 100%; width: 0; background: linear-gradient(90deg, #ff8fc4, #ffc2de); transition: width 0.25s; }
   #status { left: 44px; top: 296px; width: 300px; font-size: 11px; color: #8a90a2; }

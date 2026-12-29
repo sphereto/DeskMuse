@@ -38,7 +38,14 @@ pub struct Settings {
     pub voice_muted: bool,
     /// For weather. Empty means nothing is ever asked about.
     pub weather_city: String,
+    /// Held to talk to her from anywhere; one of [`TALK_KEYS`].
+    // Saved under another name: a test makes sure nothing called a "key" is ever written to this file.
+    #[serde(rename = "talkShortcut")]
+    pub talk_key: String,
 }
+
+/// The talk key choices, the default first. "off" means none.
+pub const TALK_KEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+shift+space", "f9", "off"];
 
 /// The smallest and largest she can be drawn.
 pub const MIN_SIZE: f64 = 0.6;
@@ -60,6 +67,7 @@ impl Default for Settings {
             always_on_top: true,
             voice_muted: false,
             weather_city: String::new(),
+            talk_key: TALK_KEYS[0].into(),
         }
     }
 }
@@ -105,6 +113,14 @@ impl Settings {
         vars
     }
 
+    /// The saved talk key, or the default if the file holds something else.
+    pub fn talk_key(&self) -> &'static str {
+        TALK_KEYS
+            .into_iter()
+            .find(|key| *key == self.talk_key)
+            .unwrap_or(TALK_KEYS[0])
+    }
+
     /// The size within its limits, whatever the file says.
     pub fn size(&self) -> f64 {
         if self.size.is_finite() {
@@ -123,6 +139,7 @@ impl Settings {
         self.always_on_top = stored.always_on_top;
         self.voice_muted = stored.voice_muted;
         self.weather_city = stored.weather_city.clone();
+        self.talk_key = stored.talk_key.clone();
     }
 
     /// Checks the whole combination as if it were being started, returning the reason it would not work.
@@ -370,6 +387,15 @@ mod tests {
         fs::write(&path, r#"{"provider":"openai"}"#).unwrap();
         assert_eq!(Settings::load(&path).provider, "openai");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_unknown_talk_key_falls_back_to_the_default() {
+        let mut settings = Settings::default();
+        for (saved, used) in [("f9", "f9"), ("off", "off"), ("ctrl+w", "ctrl+alt+space")] {
+            settings.talk_key = saved.into();
+            assert_eq!(settings.talk_key(), used, "{saved}");
+        }
     }
 
     #[test]

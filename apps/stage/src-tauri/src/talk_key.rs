@@ -1,7 +1,7 @@
-//! The talk key: hold Ctrl+Alt+Space anywhere, speak, let go. No chat window needed; her answer comes as voice
+//! The talk key: hold it (Ctrl+Alt+Space unless changed) anywhere, speak, let go. No chat window needed; her answer comes as voice
 //! and caption.
 
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
 use platform_win::mic::MAX_SECONDS;
@@ -11,7 +11,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 use crate::listen;
 
-const KEY: &str = "ctrl+alt+space";
+/// Where key presses go: `true` is the key going down, `false` coming up.
+struct Keys(Sender<bool>);
 
 /// Words in her bubble that are not something she says aloud. A `duration_ms` of 0 removes the bubble.
 #[derive(Serialize, Clone)]
@@ -30,24 +31,44 @@ fn caption(app: &AppHandle, text: &str, duration_ms: u32) {
     let _ = app.emit("caption", Caption { text, duration_ms });
 }
 
-/// Registers the key. If another program owns it, everything else still works.
-pub fn register(app: &AppHandle) -> tauri::Result<()> {
+/// Starts listening for `key`. If another program owns it, everything else still works.
+pub fn register(app: &AppHandle, key: &str) -> tauri::Result<()> {
     app.plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
     // Starting and recognising take a while, so one worker thread handles presses in order.
     let (keys, inbox) = channel::<bool>();
-    let registered = app.global_shortcut().on_shortcut(KEY, move |_, _, event| {
-        let _ = keys.send(event.state == ShortcutState::Pressed);
-    });
-    if let Err(e) = registered {
-        eprintln!("warning: the talk key {KEY} is not available: {e}");
-        return Ok(());
+    app.manage(Keys(keys));
+    let worker = app.clone();
+    std::thread::spawn(move || run(&worker, &inbox));
+    if let Err(e) = listen_for(app, key) {
+        eprintln!("warning: {e}");
     }
-    let app = app.clone();
-    std::thread::spawn(move || run(&app, &inbox));
     Ok(())
 }
 
-/// `true` is the key going down, `false` coming up.
+/// Switches to another key. If that one cannot be had, the old one is kept.
+pub fn change(app: &AppHandle, old: &str, new: &str) -> Result<(), String> {
+    app.global_shortcut()
+        .unregister_all()
+        .map_err(|e| format!("could not let go of the old talk key: {e}"))?;
+    listen_for(app, new).inspect_err(|_| {
+        if let Err(e) = listen_for(app, old) {
+            eprintln!("warning: {e}");
+        }
+    })
+}
+
+fn listen_for(app: &AppHandle, key: &str) -> Result<(), String> {
+    if key == "off" {
+        return Ok(());
+    }
+    let keys = app.state::<Keys>().0.clone();
+    app.global_shortcut()
+        .on_shortcut(key, move |_, _, event| {
+            let _ = keys.send(event.state == ShortcutState::Pressed);
+        })
+        .map_err(|e| format!("the talk key {key} is not available: {e}"))
+}
+
 fn run(app: &AppHandle, inbox: &Receiver<bool>) {
     while let Ok(down) = inbox.recv() {
         if !down {
