@@ -1,47 +1,44 @@
-<img src="docs/brand/icon.png" alt="" width="96" />
+<img src="docs/brand/banner.png" alt="DeskMuse, your virtual companion" width="100%" />
 
-# DeskMuse
+Koharu lives on your Windows desktop. She talks and listens, keeps your reminders and lists, and helps with small everyday things.
 
-*Your virtual companion.* Koharu lives on your Windows desktop: she talks and listens, keeps your reminders and
-lists, tells you the time and weather, and opens your apps.
+> **Early test build.** There's no installer or release yet.
 
-A Windows desktop virtual AI companion: a configurable 3D VRM character who lives on your desktop with an
-ongoing simulated life (needs, emotions, habits, memory) and uses an AI model as one of her faculties.
+## What she can do
 
-> **Status: Slice 1 (the Stage window) and Slice 2a (simulation core) are built; first run on Windows is next.**
-> `pnpm stage:dev` shows a character on the desktop; the engine runs headless through `engine-cli`.
-> Read `docs/slices/slice-01-she-appears.md` and `docs/guides/local-dev.md` first, then `docs/README.md`.
-
-## What this repository contains
-
-| Path | Purpose |
+| Ask her | She will |
 |---|---|
-| `docs/` | Vision, architecture, ADRs, slice plans, guides, security policy, measurements |
-| `crates/` | Rust engine crates (Tauri-agnostic): `sim` (simulation core), `engine-cli` (headless host), a CI placeholder |
-| `apps/` | The Tauri app: the Stage window today, the Companion window later |
-| `packages/` | TypeScript packages: the Stage renderer today; UI and generated contracts later |
-| `characters/` | Character packs (data only, no large binaries). `koharu` holds draft profile data |
-| `scripts/` | One-command local checks that mirror CI |
-| `assets-local/` | **Git-ignored.** Local models and large assets. See ADR-0031 |
+| “what time is it?”, “what is 18 × 24?” | Tell you the time or do the sum |
+| “remind me to stretch in 20 minutes” | Remind you |
+| “timer 5 minutes tea”, “how long is left?” | Run a timer and say what's left |
+| “what's on my list?” | Read your list and reminders |
+| “open notepad” | Open the app |
+| “volume up”, “mute the sound” | Change your PC's volume |
 
-## Quick start (once the toolchain is installed, see `docs/guides/local-dev.md`)
+Type to her, or hold **Ctrl+Alt+Space** and speak. Chatting with an AI model is optional: Anthropic, or an OpenAI-style service such as a local Ollama.
 
-```
-# Linux / macOS / Git Bash
-./scripts/check.sh
+## Try it
 
-# Windows PowerShell
-./scripts/check.ps1
-```
+1. Open the [Actions tab](../../actions/workflows/ci.yml) and pick a recent successful **ci** run on `main`.
+2. Download **DeskMuse-test-windows** (needs a GitHub account).
+3. Unzip it and run `run-stage.ps1`.
 
-## Assets and licensing
+Speaking to her needs a one-time [speech recognition download](docs/slices/m3b-push-to-talk.md).
 
-- Large or third-party assets (VRM models, FBX, PSD, Blender files) are **never committed**. Put them in
-  `assets-local/`. The development test model is third-party and is for local testing only (ADR-0031).
-- This repository is private. No license has been chosen yet; all rights reserved until ADR-0026 is decided.
+## Privacy
 
-## Working agreements
+- The quick commands above are handled on your PC.
+- Speech is turned into text on your PC.
+- Weather sends your city to Open-Meteo, only when you ask.
+- If you turn on an AI service, your chats go to that service.
 
-- Work in thin vertical slices (ADR-0002). Each slice has a charter before and a done-report after.
-- Decisions are recorded as ADRs in `docs/adr/`. Accepted ADRs are immutable; supersede, do not edit.
-- Docs change in the same pull request as the behavior they describe.
+## Build from source
+
+See the [local development guide](docs/guides/local-dev.md). `./scripts/check.ps1` runs the checks.
+
+## Credits and licence
+
+- Koharu's model: “FREE 3” by AnimeFreak, from VRoid Hub, under [its own terms](docs/measurements/asset-ledger.md).
+- Fonts: Outfit and Manrope, SIL Open Font License.
+- Weather data: Open-Meteo.com, CC BY 4.0.
+- No licence has been chosen for the code yet, so all rights are reserved.
