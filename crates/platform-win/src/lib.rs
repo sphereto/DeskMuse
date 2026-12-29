@@ -11,6 +11,7 @@ pub mod credential;
 pub mod mic;
 pub mod protect;
 pub mod speech;
+pub mod volume;
 
 #[cfg(windows)]
 mod windows_list;

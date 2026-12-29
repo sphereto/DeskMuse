@@ -20,6 +20,8 @@ pub enum Request {
     /// Asked for a reminder or a timer, but the time or the subject could not be made out.
     Unclear(&'static str),
     Show,
+    /// How long the running timers have to go.
+    TimeLeft,
     Undo,
     /// Only meaningful while something is ringing.
     Done,
@@ -430,6 +432,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
 
     if whole(&[
         "done",
+        "stop",
         "im done",
         "i did it",
         "did it",
@@ -465,6 +468,22 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         "what do i have to do",
     ]) {
         return Some(Request::Show);
+    }
+
+    if whole(&[
+        "time left",
+        "how long left",
+        "how long is left",
+        "how much time left",
+        "how much time is left",
+        "how long is left on the timer",
+        "how long left on the timer",
+        "how much time is left on the timer",
+        "how much time is left on my timer",
+        "how long on the timer",
+        "check the timer",
+    ]) {
+        return Some(Request::TimeLeft);
     }
 
     // To-do list.
@@ -700,6 +719,15 @@ mod tests {
         ] {
             assert_eq!(due(text), Some(minutes * 60_000), "{text}");
         }
+    }
+
+    #[test]
+    fn asking_about_a_timer() {
+        let z = zone();
+        for text in ["How long is left?", "how much time is left on the timer"] {
+            assert_eq!(parse(text, 0, &z), Some(Request::TimeLeft), "{text}");
+        }
+        assert_eq!(parse("how long is left of the film", 0, &z), None);
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use memory::Memory;
 use planner::phrase::{self, Request};
-use planner::{Kind, Planner, Repeat, TimeZone, Todo, clock_text, when_text};
+use planner::{Kind, Planner, Repeat, TimeZone, Todo, clock_text, duration_text, when_text};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -207,10 +207,36 @@ impl Plans {
                 _ => return None,
             },
             Request::Show => self.summary(now_ms),
+            Request::TimeLeft => self.time_left(now_ms),
             Request::Unclear(question) => question.to_string(),
         };
         self.save(memory);
         Some(reply)
+    }
+
+    /// How long each running timer has to go, soonest first.
+    fn time_left(&self, now_ms: u64) -> String {
+        let left: Vec<String> = self
+            .planner
+            .reminders
+            .iter()
+            .filter(|r| r.kind == Kind::Timer && !r.is_ringing())
+            .take(3)
+            .map(|r| {
+                let time = duration_text(r.at_ms().saturating_sub(now_ms));
+                // A timer without a name is stored as "Timer".
+                if r.text == "Timer" {
+                    format!("{time} left")
+                } else {
+                    format!("{time} left on {}", r.text)
+                }
+            })
+            .collect();
+        if left.is_empty() {
+            "There\u{2019}s no timer running.".into()
+        } else {
+            format!("{}.", left.join(", "))
+        }
     }
 
     /// A short answer to "what's on my list?"; the panel has everything.

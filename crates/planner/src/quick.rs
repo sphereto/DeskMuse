@@ -13,6 +13,10 @@ pub enum Quick {
     Say(String),
     /// Open an app by name. `sure` is false for "start …", which is often not about an app.
     Open { name: String, sure: bool },
+    /// Stop talking.
+    Stop,
+    /// Change the computer's volume.
+    Volume(Volume),
     /// Search the web in the browser.
     Search(String),
     /// The weather, in the saved city unless one was named.
@@ -21,6 +25,17 @@ pub enum Quick {
         place: Option<String>,
     },
 }
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Volume {
+    Up,
+    Down,
+    /// Mutes, or unmutes if already muted.
+    Mute,
+}
+
+const HELP: &str = "I can tell the time, do sums, check the weather, open apps, search the web, \
+set timers and reminders, keep your list and change the volume.";
 
 fn weather(s: &str) -> Option<Quick> {
     let rest = [
@@ -78,6 +93,22 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
             let today = local(now_ms, zone)?.strftime("%A, %-d %B %Y");
             return Some(Quick::Say(format!("It's {today}.")));
         }
+        "what can you do" | "what can i say" | "what can i ask you" | "help" => {
+            return Some(Quick::Say(HELP.into()));
+        }
+        "stop" | "stop talking" | "be quiet" | "quiet" | "shush" | "hush" => {
+            return Some(Quick::Stop);
+        }
+        "volume up" | "turn it up" | "turn up the volume" | "turn the volume up" | "louder" => {
+            return Some(Quick::Volume(Volume::Up));
+        }
+        "volume down"
+        | "turn it down"
+        | "turn down the volume"
+        | "turn the volume down"
+        | "quieter" => return Some(Quick::Volume(Volume::Down)),
+        "mute the volume" | "mute the sound" | "mute my pc" | "unmute" | "unmute the volume"
+        | "unmute the sound" | "unmute my pc" => return Some(Quick::Volume(Volume::Mute)),
         _ => {}
     }
     if let Some(found) = weather(&s) {
@@ -357,6 +388,17 @@ mod tests {
             ask("Search the web for cat videos."),
             Some(Quick::Search("cat videos".into()))
         );
+    }
+
+    #[test]
+    fn everyday_commands() {
+        let ask = |text| parse(text, 0, &TimeZone::UTC);
+        assert_eq!(say("What can you do?").as_deref(), Some(HELP));
+        assert_eq!(ask("Okay, stop."), Some(Quick::Stop));
+        assert_eq!(ask("turn it up please"), Some(Quick::Volume(Volume::Up)));
+        assert_eq!(ask("Volume down."), Some(Quick::Volume(Volume::Down)));
+        assert_eq!(ask("unmute"), Some(Quick::Volume(Volume::Mute)));
+        assert_eq!(ask("stop by the shop later"), None);
     }
 
     #[test]

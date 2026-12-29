@@ -241,6 +241,28 @@ impl Planner {
     }
 }
 
+/// A length of time in words, rounded up to the second: "1 hour 5 minutes", "4 minutes 30 seconds".
+pub fn duration_text(ms: u64) -> String {
+    let total = ms.div_ceil(1000);
+    let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
+    // Seconds are noise once there are hours to go.
+    let shown = [
+        (hours, "hour"),
+        (minutes, "minute"),
+        (if hours == 0 { seconds } else { 0 }, "second"),
+    ];
+    let parts: Vec<String> = shown
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n} {unit}{}", if *n == 1 { "" } else { "s" }))
+        .collect();
+    if parts.is_empty() {
+        "no time".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +326,13 @@ mod tests {
         let mut again = Planner::from_json(&p.to_json()).unwrap();
         again.restart();
         assert_eq!(again.ring(100 * MIN).len(), 1);
+    }
+
+    #[test]
+    fn lengths_of_time_read_naturally() {
+        assert_eq!(duration_text(1), "1 second");
+        assert_eq!(duration_text(270_000), "4 minutes 30 seconds");
+        assert_eq!(duration_text(3_900_000), "1 hour 5 minutes");
     }
 
     #[test]

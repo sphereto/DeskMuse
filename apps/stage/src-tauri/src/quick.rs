@@ -2,9 +2,10 @@
 
 use egress::{Gateway, Policy, net::UreqTransport};
 use planner::TimeZone;
-use planner::quick::{Quick, find_app, parse};
+use planner::quick::{Quick, Volume, find_app, parse};
 use planner::weather::{encode, forecast_url, pick_place, place_url, report};
 use platform_win::apps;
+use platform_win::volume::{self, Key};
 use tauri::{AppHandle, Manager};
 
 /// Her answer, or `None` if this is not a quick command.
@@ -22,6 +23,21 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                 }),
                 None => sure.then(|| format!("I couldn't find an app called {name}.")),
             }
+        }
+        Quick::Stop => {
+            app.state::<crate::voice::Voice>().stop();
+            Some("Okay.".into())
+        }
+        Quick::Volume(change) => {
+            let (key, done) = match change {
+                Volume::Up => (Key::Up, "Turned it up."),
+                Volume::Down => (Key::Down, "Turned it down."),
+                Volume::Mute => (Key::Mute, "Switched your PC\u{2019}s mute."),
+            };
+            Some(match volume::press(key) {
+                Ok(()) => done.into(),
+                Err(e) => format!("{e}."),
+            })
         }
         Quick::Search(query) => {
             let url = format!("https://www.google.com/search?q={}", encode(&query));

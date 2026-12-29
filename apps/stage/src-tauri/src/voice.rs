@@ -34,6 +34,11 @@ impl Voice {
         }
     }
 
+    /// Cuts off the line she is saying now.
+    pub fn stop(&self) {
+        let _ = self.lines.send(None);
+    }
+
     /// Stops her and keeps her quiet until called again with `false`.
     pub fn hold(&self, held: bool) {
         self.held.store(held, Ordering::SeqCst);
