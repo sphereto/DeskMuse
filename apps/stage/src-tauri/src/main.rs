@@ -20,6 +20,7 @@ mod perception;
 mod plans;
 mod quick;
 mod selftest;
+mod squeeze;
 mod startup;
 mod talk_key;
 mod voice;
@@ -820,6 +821,15 @@ fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
     let app = app.clone();
     // Counting a big folder takes a moment, which the window must not wait for.
     thread::spawn(move || {
+        // One JPEG gets the choice of how small; anything else gets a line about what it is.
+        if let [only] = paths.as_slice()
+            && squeeze::suits(only)
+        {
+            match squeeze::offer(&app, only) {
+                Ok(()) => return,
+                Err(e) => eprintln!("warning: {e}"),
+            }
+        }
         let Some(line) = planner::dropped::describe(&paths) else {
             return;
         };
@@ -862,6 +872,19 @@ fn main() {
         // Closing the chat window must never leave the microphone open.
         .manage(quick::LastPicture::default())
         .on_window_event(|window, event| {
+            // She turns sky blue while something is held over her.
+            if window.label() == STAGE
+                && let tauri::WindowEvent::DragDrop(drag) = event
+            {
+                let over = match drag {
+                    tauri::DragDropEvent::Enter { .. } => Some(true),
+                    tauri::DragDropEvent::Drop { .. } | tauri::DragDropEvent::Leave => Some(false),
+                    _ => None,
+                };
+                if let Some(over) = over {
+                    let _ = window.emit("drag-over", over);
+                }
+            }
             // Something dropped on her. Her window catches the mouse whenever it is over her, dragging too,
             // so there is nothing else to aim at.
             if window.label() == STAGE
@@ -881,6 +904,7 @@ fn main() {
             renderer_options,
             engine_attach,
             engine_body_event,
+            squeeze::squeeze_run,
             chat_send,
             listen::listen_start,
             startup::startup_state,

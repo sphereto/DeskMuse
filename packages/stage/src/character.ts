@@ -31,6 +31,8 @@ export interface CharacterInput {
   emote: Emote;
   /** Small movements while nothing else is going on. */
   idle: IdlePose;
+  /** Holding a picture between her hands: how much this takes over her arms, and how close they are. */
+  hold?: { weight: number; gap: number };
   /** Animation clips to lay over the pose made in code. */
   clips: ClipLayer[];
 }

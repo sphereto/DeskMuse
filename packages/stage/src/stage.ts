@@ -6,6 +6,7 @@ import { BlinkScheduler, Smoothed, breathing, gazeToward } from "./motion";
 import { BodyClock, edgeInsets, floorFor, walkPhase, type Floor, type Perch, type Pose } from "./locomotion";
 import { PatDetector } from "./pat";
 import { DoubleClick } from "./click";
+import { Squeeze } from "./squeeze";
 import { CLIP_SLOTS, ClipBlender, wantedClip } from "./clips";
 import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
 import { SubtitleView } from "./subtitle";
@@ -109,6 +110,7 @@ export class Stage {
   private readonly clicks = new DoubleClick();
   private readonly idle = new IdleDirector();
   private readonly clipBlender = new ClipBlender();
+  private squeeze: Squeeze | null = null;
 
   private size = 1;
   private pxPerMeter = PX_PER_METER;
@@ -172,6 +174,10 @@ export class Stage {
     });
     if (options.floorMarginPx) this.floorMargin = options.floorMarginPx;
     options.host.onSurfaces((perches) => (this.surfaces = perches));
+    const squeeze = new Squeeze({ run: (level) => options.host.squeeze(level) });
+    this.squeeze = squeeze;
+    options.host.onSqueezeOffer((offer) => squeeze.offer(offer));
+    options.host.onDragOver((over) => options.canvas.classList.toggle("sky", over));
     options.canvas.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     options.canvas.addEventListener("pointermove", (e) => this.onPointerMove(e));
     options.canvas.addEventListener("pointerup", (e) => this.onPointerUp(e));
@@ -467,7 +473,7 @@ export class Stage {
 
     // Small movements of her own, only while she is on her feet and nothing else wants her body.
     const free =
-      this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && this.subtitles.text === null;
+      this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && this.subtitles.text === null && !this.squeeze?.active;
     for (const slot of CLIP_SLOTS) {
       if (slot in IDLE_SECONDS) this.idle.setClipSeconds(slot as IdleSlot, character.clipSeconds(slot));
     }
@@ -511,7 +517,12 @@ export class Stage {
       (this.height - (this.cursor?.y ?? head.y)) / this.pxPerMeter,
       headWorld.z + 2.5, // 2.5 m in front of her, so her eyes converge gently
     );
+    // Picking her up puts the picture down.
+    if (this.drag?.active) this.squeeze?.close();
+    const hold = this.squeeze?.update(dt, head, this.pxPerMeter, this.width);
+    if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
     character.update({
+      hold,
       dt,
       time,
       // Asleep she stops following the pointer, and her eyes are shut.
@@ -554,6 +565,8 @@ export class Stage {
       r: s.radius * this.pxPerMeter,
     }));
     this.shapes = capsulesFromSegments(segments);
+    const card = this.squeeze?.rect();
+    if (card) this.shapes.push(card);
     if (shapesChanged(this.lastShapes, this.shapes)) {
       this.lastShapes = this.shapes;
       this.options.host.publishHitShapes(this.shapes);

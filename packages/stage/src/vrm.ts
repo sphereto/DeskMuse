@@ -280,6 +280,7 @@ export class VrmCharacter implements Character {
     const chest = humanoid.getNormalizedBoneNode("chest") ?? spine;
     if (chest) chest.rotation.x = -input.breath * 0.015 + idle.chestPitch + (chest === spine ? SLUMP_SPINE * slump : 0);
 
+    if (input.hold) this.applyHold(input.hold.weight, input.hold.gap);
     if (this.mirror === -1) this.mirrorPose();
     // Every bone is set from the code pose first, so a clip that ends or fades leaves nothing behind.
     this.resetUnposed();
@@ -315,6 +316,21 @@ export class VrmCharacter implements Character {
   }
 
   /** Flips x and z on every bone `update` poses. All of them are set afresh each frame, so this never adds up. */
+  private applyHold(weight: number, gap: number): void {
+    for (const [side, m] of [["left", 1], ["right", -1]] as const) {
+      const bend = (part: "UpperArm" | "LowerArm" | "Hand", y: number, z: number) => {
+        const bone = this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`);
+        if (!bone) return;
+        bone.rotation.x *= 1 - weight;
+        bone.rotation.y += (y - bone.rotation.y) * weight;
+        bone.rotation.z += (z - bone.rotation.z) * weight;
+      };
+      bend("UpperArm", -m * (0.55 + 0.4 * gap), -m * 1.12);
+      bend("LowerArm", -m * (1.25 + 0.55 * gap), 0);
+      bend("Hand", 0, 0);
+    }
+  }
+
   private mirrorPose(): void {
     // A set, because a model without a chest must not have its spine flipped twice.
     const nodes = new Set(POSED_BONES.map((name) => this.vrm.humanoid.getNormalizedBoneNode(name)));

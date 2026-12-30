@@ -3,6 +3,7 @@
 
 import { CLIP_SLOTS, type ClipSlot } from "./clips";
 import type { Shape } from "./hitmap";
+import type { SqueezeOffer } from "./squeeze";
 import type { BodyEvent, BodyView, Directive, EngineEvent, Floor, Perch } from "./locomotion";
 
 export interface CursorPoint {
@@ -59,6 +60,9 @@ export interface Host {
   onCaption(callback: (text: string, durationMs: number) => void): void;
   /** Opens the chat window (she was double-clicked). */
   openChat(): void;
+  onDragOver(callback: (over: boolean) => void): void;
+  onSqueezeOffer(callback: (offer: SqueezeOffer) => void): void;
+  squeeze(level: number): Promise<string>;
 }
 
 interface TauriWindow {
@@ -145,6 +149,15 @@ async function createTauriHost(): Promise<Host> {
     openChat() {
       void invoke("open_chat");
     },
+    onDragOver(callback) {
+      void listen<boolean>("drag-over", (event) => callback(event.payload));
+    },
+    onSqueezeOffer(callback) {
+      void listen<SqueezeOffer>("squeeze-offer", (event) => callback(event.payload));
+    },
+    squeeze(level) {
+      return invoke<string>("squeeze_run", { level });
+    },
     async getSurfaces() {
       try {
         return await invoke<Perch[]>("get_surfaces");
@@ -177,6 +190,9 @@ function createBrowserHost(): Host {
     openChat() {
       console.log("open chat");
     },
+    onDragOver() {},
+    onSqueezeOffer() {},
+    squeeze: async () => "Only the desktop app can do that.",
     publishHitShapes() {},
     ready() {},
     log(message) {

@@ -78,7 +78,7 @@ impl LastPicture {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = picture;
     }
 
-    fn get(&self) -> Option<PathBuf> {
+    pub fn get(&self) -> Option<PathBuf> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

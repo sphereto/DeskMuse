@@ -9,10 +9,14 @@ use std::path::{Path, PathBuf};
 
 use image::codecs::jpeg::{JpegDecoder, JpegEncoder};
 use image::codecs::png::{CompressionType, FilterType, PngDecoder, PngEncoder};
-use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat};
+use image::{DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder};
 
 /// Good enough that the difference is hard to see.
 const JPEG_QUALITY: u8 = 80;
+/// Light, balanced and smallest.
+pub const LEVELS: [u8; 3] = [90, JPEG_QUALITY, 60];
+
+pub use image::ImageFormat;
 
 #[derive(Debug, PartialEq)]
 pub enum Outcome {
@@ -34,9 +38,25 @@ pub fn format_of(path: &Path) -> Option<ImageFormat> {
 
 /// Writes a smaller copy of `path` beside it. The error is a sentence she can say.
 pub fn shrink(path: &Path) -> Result<Outcome, String> {
+    shrink_at(path, JPEG_QUALITY)
+}
+
+/// The size now, and the size of the copy at each of [`LEVELS`]. Writes nothing.
+pub fn sizes(path: &Path) -> Result<(u64, [u64; 3]), String> {
     let format = format_of(path).ok_or("I can only make JPEG and PNG pictures smaller.")?;
     let original = fs::read(path).map_err(|_| "I couldn\u{2019}t open that picture.")?;
-    let smaller = encode(&original, format)?;
+    let mut sizes = [0; 3];
+    for (size, quality) in sizes.iter_mut().zip(LEVELS) {
+        *size = encode(&original, format, quality)?.len() as u64;
+    }
+    Ok((original.len() as u64, sizes))
+}
+
+/// [`shrink`] with a chosen JPEG quality.
+pub fn shrink_at(path: &Path, quality: u8) -> Result<Outcome, String> {
+    let format = format_of(path).ok_or("I can only make JPEG and PNG pictures smaller.")?;
+    let original = fs::read(path).map_err(|_| "I couldn\u{2019}t open that picture.")?;
+    let smaller = encode(&original, format, quality)?;
     let (before, after) = (original.len() as u64, smaller.len() as u64);
     if after >= before {
         return Ok(Outcome::AlreadySmall);
@@ -50,7 +70,7 @@ pub fn shrink(path: &Path) -> Result<Outcome, String> {
     })
 }
 
-fn encode(original: &[u8], format: ImageFormat) -> Result<Vec<u8>, String> {
+fn encode(original: &[u8], format: ImageFormat, quality: u8) -> Result<Vec<u8>, String> {
     let broken = |_| "That picture looks damaged, or too big for me.".to_string();
     let mut out = Vec::new();
     if format == ImageFormat::Jpeg {
@@ -59,11 +79,7 @@ fn encode(original: &[u8], format: ImageFormat) -> Result<Vec<u8>, String> {
         if decoder.original_color_type() == ExtendedColorType::Cmyk8 {
             return Err("That JPEG uses print colours, which I\u{2019}d spoil.".into());
         }
-        write(
-            decoder,
-            JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY),
-        )
-        .map_err(broken)?;
+        write(decoder, JpegEncoder::new_with_quality(&mut out, quality)).map_err(broken)?;
     } else {
         let decoder = PngDecoder::new(Cursor::new(original)).map_err(broken)?;
         if decoder.is_apng().map_err(broken)? {
