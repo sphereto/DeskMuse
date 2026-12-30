@@ -814,6 +814,20 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
     }
 }
 
+/// Looks at what was dropped on her and has her say what it is.
+fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
+    let app = app.clone();
+    // Counting a big folder takes a moment, which the window must not wait for.
+    thread::spawn(move || {
+        let Some(line) = planner::dropped::describe(&paths) else {
+            return;
+        };
+        if let Err(e) = app.state::<engine::EngineHandle>().say(line) {
+            eprintln!("warning: {e}");
+        }
+    });
+}
+
 fn apply_visibility(window: &WebviewWindow, shared: &SharedState, hide: bool) {
     let ready = {
         let mut shared = lock(shared);
@@ -846,6 +860,13 @@ fn main() {
         .manage(listen::Listening::default())
         // Closing the chat window must never leave the microphone open.
         .on_window_event(|window, event| {
+            // Something dropped on her. Her window catches the mouse whenever it is over her, dragging too,
+            // so there is nothing else to aim at.
+            if window.label() == STAGE
+                && let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event
+            {
+                dropped(window.app_handle(), paths.clone());
+            }
             if window.label() == COMPANION && matches!(event, tauri::WindowEvent::Destroyed) {
                 listen::cancel(window.app_handle());
             }
