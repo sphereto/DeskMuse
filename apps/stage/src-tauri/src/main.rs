@@ -816,6 +816,7 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
 
 /// Looks at what was dropped on her and has her say what it is.
 fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
+    app.state::<quick::LastPicture>().set(&paths);
     let app = app.clone();
     // Counting a big folder takes a moment, which the window must not wait for.
     thread::spawn(move || {
@@ -859,6 +860,7 @@ fn main() {
         .manage(perception::SurfacesState::default())
         .manage(listen::Listening::default())
         // Closing the chat window must never leave the microphone open.
+        .manage(quick::LastPicture::default())
         .on_window_event(|window, event| {
             // Something dropped on her. Her window catches the mouse whenever it is over her, dragging too,
             // so there is nothing else to aim at.

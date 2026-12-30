@@ -15,6 +15,8 @@ pub enum Quick {
     Open { name: String, sure: bool },
     /// Stop talking.
     Stop,
+    /// Make the picture last dropped on her smaller.
+    Shrink,
     /// Change the computer's volume.
     Volume(Volume),
     /// Search the web in the browser.
@@ -99,6 +101,15 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
         "stop" | "stop talking" | "be quiet" | "quiet" | "shush" | "hush" => {
             return Some(Quick::Stop);
         }
+        "compress it"
+        | "compress this"
+        | "compress that"
+        | "compress the picture"
+        | "compress the image"
+        | "make it smaller"
+        | "make this smaller"
+        | "shrink it"
+        | "shrink this" => return Some(Quick::Shrink),
         "volume up" | "turn it up" | "turn up the volume" | "turn the volume up" | "louder" => {
             return Some(Quick::Volume(Volume::Up));
         }
@@ -395,6 +406,7 @@ mod tests {
         let ask = |text| parse(text, 0, &TimeZone::UTC);
         assert_eq!(say("What can you do?").as_deref(), Some(HELP));
         assert_eq!(ask("Okay, stop."), Some(Quick::Stop));
+        assert_eq!(ask("Can you compress it?"), Some(Quick::Shrink));
         assert_eq!(ask("turn it up please"), Some(Quick::Volume(Volume::Up)));
         assert_eq!(ask("Volume down."), Some(Quick::Volume(Volume::Down)));
         assert_eq!(ask("unmute"), Some(Quick::Volume(Volume::Mute)));

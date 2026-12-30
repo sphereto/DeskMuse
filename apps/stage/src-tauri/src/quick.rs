@@ -2,10 +2,14 @@
 
 use egress::{Gateway, Policy, net::UreqTransport};
 use planner::TimeZone;
+use planner::dropped::size_text;
 use planner::quick::{Quick, Volume, find_app, parse};
 use planner::weather::{encode, forecast_url, pick_place, place_url, report};
 use platform_win::apps;
 use platform_win::volume::{self, Key};
+use shrink::Outcome;
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager};
 
 /// Her answer, or `None` if this is not a quick command.
@@ -24,6 +28,7 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                 None => sure.then(|| format!("I couldn't find an app called {name}.")),
             }
         }
+        Quick::Shrink => Some(shrink_last(app)),
         Quick::Stop => {
             app.state::<crate::voice::Voice>().stop();
             Some("Okay.".into())
@@ -53,22 +58,70 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                     "Tell me your city first: it's in Settings, in the chat window.".into(),
                 );
             }
-            // The network can be slow, so the answer comes later from another thread.
-            let app = app.clone();
-            let asked_aloud = app.state::<crate::voice::Voice>().answer_expected();
-            std::thread::spawn(move || {
-                let line = weather(&city, tomorrow);
-                // "Let me check" used up the mark, so the real answer needs it again.
-                if asked_aloud {
-                    app.state::<crate::voice::Voice>().expect_answer();
-                }
-                if let Err(e) = app.state::<crate::engine::EngineHandle>().say(line) {
-                    eprintln!("warning: {e}");
-                }
-            });
+            // The network can be slow, so the answer comes later.
+            say_later(app, move || weather(&city, tomorrow));
             Some("Let me check.".into())
         }
     }
+}
+
+/// The JPEG or PNG last dropped on her, until something else is dropped.
+#[derive(Default)]
+pub struct LastPicture(Mutex<Option<PathBuf>>);
+
+impl LastPicture {
+    pub fn set(&self, dropped: &[PathBuf]) {
+        let picture = match dropped {
+            [only] if shrink::format_of(only).is_some() => Some(only.clone()),
+            _ => None,
+        };
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = picture;
+    }
+
+    fn get(&self) -> Option<PathBuf> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+fn shrink_last(app: &AppHandle) -> String {
+    let Some(picture) = app.state::<LastPicture>().get() else {
+        return "Drop one JPEG or PNG picture on me first.".into();
+    };
+    // A big photo takes a few seconds, so the result comes later from another thread.
+    say_later(app, move || match shrink::shrink(&picture) {
+        Ok(Outcome::Saved {
+            copy,
+            before,
+            after,
+        }) => format!(
+            "Saved {} next to it, {} down to {}.",
+            copy.file_name().unwrap_or_default().to_string_lossy(),
+            size_text(before),
+            size_text(after)
+        ),
+        Ok(Outcome::AlreadySmall) => "That one is already about as small as I can make it.".into(),
+        Err(why) => why,
+    });
+    "Working on it.".into()
+}
+
+/// Says the line `work` comes back with, aloud if the question was asked aloud.
+fn say_later(app: &AppHandle, work: impl FnOnce() -> String + Send + 'static) {
+    let app = app.clone();
+    let asked_aloud = app.state::<crate::voice::Voice>().answer_expected();
+    std::thread::spawn(move || {
+        let line = work();
+        // The first reply used up the mark, so the real answer needs it again.
+        if asked_aloud {
+            app.state::<crate::voice::Voice>().expect_answer();
+        }
+        if let Err(e) = app.state::<crate::engine::EngineHandle>().say(line) {
+            eprintln!("warning: {e}");
+        }
+    });
 }
 
 /// Asks Open-Meteo through the egress gateway. Only the city name and its coordinates are sent.

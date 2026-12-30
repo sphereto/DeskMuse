@@ -133,7 +133,7 @@ fn kind_of(path: &Path) -> String {
 }
 
 /// Sizes the way Windows shows them: "830 bytes", "2.4 MB".
-fn size_text(bytes: u64) -> String {
+pub fn size_text(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} byte{}", if bytes == 1 { "" } else { "s" });
     }
