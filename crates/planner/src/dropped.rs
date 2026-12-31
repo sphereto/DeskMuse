@@ -119,7 +119,7 @@ fn kind_of(path: &Path) -> String {
         "MP3" | "WAV" | "FLAC" | "OGG" | "M4A" => "audio file",
         "ZIP" | "RAR" | "7Z" => "archive",
         "EXE" | "MSI" => "program",
-        "PDF" => "document",
+        "PDF" | "DOC" | "DOCX" | "ODT" | "PPT" | "PPTX" => "document",
         _ => "file",
     };
     // The ending is read letter by letter, so "an" goes before letters that start with a vowel sound.

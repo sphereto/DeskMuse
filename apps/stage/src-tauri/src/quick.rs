@@ -10,10 +10,11 @@ use platform_win::volume::{self, Key};
 use shrink::{ImageFormat, Job};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 use tauri::{AppHandle, Manager};
 
 /// Her answer, or `None` if this is not a quick command.
-pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
+pub fn answer(handle: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
     match parse(text, now_ms, &TimeZone::system())? {
         Quick::Say(line) => Some(line),
         Quick::Open { name, sure } => {
@@ -22,17 +23,38 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                 .and_then(|found| installed.iter().find(|app| app.name == found));
             match found {
                 Some(app) => Some(match apps::open(app) {
-                    Ok(()) => format!("Opening {}.", app.name),
+                    Ok(()) => {
+                        note(handle, format!("Opened {}", app.name));
+                        format!("Opening {}.", app.name)
+                    }
                     Err(e) => format!("{e}."),
                 }),
                 None => sure.then(|| format!("I couldn't find an app called {name}.")),
             }
         }
-        Quick::Picture(what) => Some(change_pictures(app, what)),
+        Quick::Picture(what) => Some(change_pictures(handle, what)),
         Quick::Stop => {
-            app.state::<crate::voice::Voice>().stop();
+            handle.state::<crate::voice::Voice>().stop();
             Some("Okay.".into())
         }
+        Quick::Voice(on) => {
+            crate::set_mute(handle, !on);
+            Some(
+                if on {
+                    "I\u{2019}m back!"
+                } else {
+                    "Okay, I\u{2019}ll be quiet."
+                }
+                .into(),
+            )
+        }
+        Quick::Site(site) => Some(match apps::open_url(&format!("https://{site}")) {
+            Ok(()) => {
+                note(handle, format!("Opened {site}"));
+                format!("Opening {site}.")
+            }
+            Err(e) => format!("{e}."),
+        }),
         Quick::Volume(change) => {
             let (key, done) = match change {
                 Volume::Up => (Key::Up, "Turned it up."),
@@ -47,25 +69,34 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
         Quick::Search(query) => {
             let url = format!("https://www.google.com/search?q={}", encode(&query));
             Some(match apps::open_url(&url) {
-                Ok(()) => format!("Searching the web for {query}."),
+                Ok(()) => {
+                    note(handle, format!("Searched the web for {query}"));
+                    format!("Searching the web for {query}.")
+                }
                 Err(e) => format!("{e}."),
             })
         }
         Quick::Weather { tomorrow, place } => {
-            let city = place.unwrap_or_else(|| crate::saved_settings(app).weather_city);
+            let city = place.unwrap_or_else(|| crate::saved_settings(handle).weather_city);
             if city.trim().is_empty() {
                 return Some(
                     "Tell me your city first: it's in Settings, in the chat window.".into(),
                 );
             }
             // The network can be slow, so the answer comes later.
-            say_later(app, move || weather(&city, tomorrow));
+            say_later(handle, move || weather(&city, tomorrow));
             Some("Let me check.".into())
         }
     }
 }
 
-/// The JPEG or PNG last dropped on her, until something else is dropped.
+/// Puts something she did in the log.
+fn note(app: &AppHandle, what: String) {
+    app.state::<crate::engine::EngineHandle>()
+        .news(crate::helper::News::Note(what));
+}
+
+/// What was last dropped on her, until something else is dropped.
 #[derive(Default)]
 pub struct LastPicture(Mutex<Dropped>);
 
@@ -74,6 +105,7 @@ struct Dropped {
     /// Counts drops, so an answer about an earlier one can be told apart.
     id: u64,
     paths: Vec<PathBuf>,
+    since: Option<Instant>,
     copy: Option<PathBuf>,
 }
 
@@ -87,8 +119,18 @@ impl LastPicture {
         let mut last = self.lock();
         last.paths = dropped.to_vec();
         last.copy = None;
+        last.since = Some(Instant::now());
         last.id += 1;
         last.id
+    }
+
+    /// The file or folder last dropped, and when, if it was only one.
+    pub fn handed(&self) -> Option<(PathBuf, Instant)> {
+        let last = self.lock();
+        match last.paths.as_slice() {
+            [only] => Some((only.clone(), last.since?)),
+            _ => None,
+        }
     }
 
     /// What was dropped, as it was dropped.
@@ -133,7 +175,14 @@ fn change_pictures(app: &AppHandle, what: Picture) -> String {
         Picture::ToPng => Job::To(ImageFormat::Png),
     };
     // Big photos take a few seconds, so the result comes later from another thread.
-    say_later(app, move || work_through(&shrink::pictures(&dropped), job));
+    let handle = app.clone();
+    say_later(app, move || {
+        let line = work_through(&shrink::pictures(&dropped), job);
+        if line.starts_with("Saved") {
+            note(&handle, line.trim_end_matches('.').to_string());
+        }
+        line
+    });
     "Working on it.".into()
 }
 

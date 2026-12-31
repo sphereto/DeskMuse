@@ -97,6 +97,18 @@ impl Ai {
         engine_ms: u64,
         unix_ms: u64,
     ) -> Begin {
+        self.begin_job(instructions, user, 100, engine_ms, unix_ms)
+    }
+
+    /// Like `begin_task`, for a job with a longer answer. `finish_job` gives that answer back whole.
+    pub fn begin_job(
+        &mut self,
+        instructions: &str,
+        user: &str,
+        max_tokens: u32,
+        engine_ms: u64,
+        unix_ms: u64,
+    ) -> Begin {
         if let Some(skip) = self.blocked(engine_ms, unix_ms) {
             return Begin::Skip(skip);
         }
@@ -105,7 +117,7 @@ impl Ai {
             system: instructions.to_string(),
             history: Vec::new(),
             user: user.to_string(),
-            max_tokens: 100,
+            max_tokens,
         })
     }
 
@@ -147,6 +159,27 @@ impl Ai {
         engine_ms: u64,
         unix_ms: u64,
     ) -> Finished {
+        let most = self.persona.max_reply_chars;
+        self.finish_with(result, engine_ms, unix_ms, |text| clean_reply(text, most))
+    }
+
+    /// The same for `begin_job`: the text comes back as it was written.
+    pub fn finish_job(
+        &mut self,
+        result: Result<Reply, ProviderError>,
+        engine_ms: u64,
+        unix_ms: u64,
+    ) -> Finished {
+        self.finish_with(result, engine_ms, unix_ms, |text| Some(text.to_string()))
+    }
+
+    fn finish_with(
+        &mut self,
+        result: Result<Reply, ProviderError>,
+        engine_ms: u64,
+        unix_ms: u64,
+        clean: impl Fn(&str) -> Option<String>,
+    ) -> Finished {
         self.pending = false;
         match result {
             Ok(reply) => {
@@ -155,7 +188,7 @@ impl Ai {
                     .budget
                     .record(unix_ms, self.prices.cost_micro_usd(reply.usage));
                 Finished {
-                    text: clean_reply(&reply.text, self.persona.max_reply_chars),
+                    text: clean(&reply.text),
                     warning,
                     error: None,
                 }
@@ -305,6 +338,25 @@ mod tests {
         assert_eq!(second.history.len(), 2);
         assert_eq!(second.history[0].text, "my name is Sam");
         assert_eq!(second.user, "what is my name?");
+    }
+
+    #[test]
+    fn a_job_keeps_its_lines_and_counts_against_the_budget() {
+        let mut p = MockProvider::scripted(vec![Ok(Reply {
+            text: "One.\n- *two*".into(),
+            usage: crate::Usage {
+                input_tokens: 9000,
+                output_tokens: 10,
+            },
+        })]);
+        let mut ai = ai_with(&p, BudgetConfig::default());
+        let Begin::Ask(request) = ai.begin_job("Do it.", "text", 700, 0, DAY) else {
+            panic!("asked");
+        };
+        assert_eq!((request.max_tokens, request.history.len()), (700, 0));
+        let done = ai.finish_job(p.complete(&request), 0, DAY);
+        assert_eq!(done.text.as_deref(), Some("One.\n- *two*"));
+        assert!(ai.status(DAY).spent_usd > 0.0);
     }
 
     #[test]

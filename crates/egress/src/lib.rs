@@ -199,6 +199,16 @@ impl<T: Transport> Gateway<T> {
         request: &HttpRequest,
         now_ms: u64,
     ) -> Result<HttpResponse, EgressError> {
+        self.post_within(request, now_ms, self.policy.timeout)
+    }
+
+    /// The same, for a request that is known to take longer (or less long) than usual.
+    pub fn post_within(
+        &mut self,
+        request: &HttpRequest,
+        now_ms: u64,
+        timeout: Duration,
+    ) -> Result<HttpResponse, EgressError> {
         self.policy.check_url(&request.url)?;
         if request.body.len() > self.policy.max_request_bytes {
             return Err(EgressError::Denied(format!(
@@ -209,7 +219,7 @@ impl<T: Transport> Gateway<T> {
         }
         self.admit(now_ms)?;
         self.transport
-            .post(request, self.policy.timeout, self.policy.max_response_bytes)
+            .post(request, timeout, self.policy.max_response_bytes)
     }
 
     pub fn get(&mut self, url: &str, now_ms: u64) -> Result<HttpResponse, EgressError> {

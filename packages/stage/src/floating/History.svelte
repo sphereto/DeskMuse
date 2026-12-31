@@ -3,6 +3,7 @@
   import { describeAi, type Footer } from "../chatlog";
   import type { Bridge } from "./bridge";
   import { addMessage, makeId, markFailed, withEarlier, type Message } from "./messages";
+  import Button from "./ui/Button.svelte";
   import Header from "./ui/Header.svelte";
 
   let { bridge }: { bridge: Bridge } = $props();
@@ -10,6 +11,7 @@
   let messages = $state.raw<Message[]>([]);
   let thinking = $state(false);
   let footer = $state<Footer | null>(null);
+  let copied = $state("");
   let log: HTMLDivElement;
   let timer = 0;
 
@@ -21,6 +23,15 @@
   function add(from: Message["from"], text: string, id: string = makeId()): void {
     messages = addMessage(messages, { id, from, text, time: Date.now(), status: "sent" });
     void scrollDown();
+  }
+
+  async function copy(message: Message): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(message.text);
+      copied = message.id;
+    } catch {
+      copied = "";
+    }
   }
 
   function think(on: boolean): void {
@@ -64,6 +75,11 @@
         think(false);
         add("assistant", text);
       });
+      await bridge.on("written", ({ title, text }) => {
+        messages = addMessage(messages, { id: makeId(), from: "assistant", title, text, time: Date.now(), status: "sent" });
+        // From its beginning: it can be longer than the window.
+        void tick().then(() => log.lastElementChild?.scrollIntoView({ block: "start" }));
+      });
       await bridge.on("ui-failed", ({ id }) => {
         think(false);
         messages = markFailed(messages, id);
@@ -77,7 +93,7 @@
   });
 </script>
 
-<svelte:window onkeydown={(e) => e.key === "Escape" && bridge.hideHistory()} onfocus={() => void scrollDown()} />
+<svelte:window onkeydown={(e) => e.key === "Escape" && bridge.hideHistory()} onfocus={() => !messages.at(-1)?.title && void scrollDown()} />
 
 <main>
   <Header closeLabel="Hide history" onclose={() => bridge.hideHistory()}>
@@ -92,8 +108,9 @@
         <div class="divider">{i === 0 ? "Today" : "Now"}</div>
       {/if}
       <div class={["message", m.from, { earlier: m.status === "earlier" }]}>
-        <p>{m.text}</p>
+        <p>{#if m.title}<strong>{m.title}</strong>{/if}{m.text}</p>
         {#if m.status === "failed"}<small class="failed">Not sent</small>
+        {:else if m.title}<Button kind="quiet" onclick={() => copy(m)}>{copied === m.id ? "Copied" : "Copy"}</Button>
         {:else if m.time && m.from === "assistant"}<small>{timeOf(m.time)}</small>{/if}
       </div>
     {:else}
@@ -154,6 +171,12 @@
     background: var(--color-card);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+
+  strong {
+    display: block;
+    margin-bottom: var(--space-1);
+    font-weight: var(--weight-bold);
   }
 
   .user p {

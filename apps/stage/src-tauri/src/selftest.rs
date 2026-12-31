@@ -4,6 +4,7 @@
 //! `say <text>` acts as if typed, `echo <text>` speaks the text with the Windows voice and feeds the sound to
 //! speech recognition, `wait <seconds>` pauses, `getspeech` presses the settings panel's speech download button,
 //! `answer [minutes]` presses "Done" (or "more minutes") for what is due,
+//! `copied` prints the text on the clipboard, `yes` presses the button that allows what she asks,
 //! `drop <file>` acts as if the file was dropped on her.
 
 use std::time::Duration;
@@ -49,6 +50,13 @@ fn step(app: &AppHandle, line: &str) {
             let _ = app
                 .state::<crate::engine::EngineHandle>()
                 .answer_due(snooze);
+        }
+        "copied" => eprintln!("[selftest] copied: {:?}", platform_win::clipboard::text()),
+        "yes" => {
+            let engine = app.state::<crate::engine::EngineHandle>();
+            if let Err(e) = engine.allow() {
+                eprintln!("[selftest] {e}");
+            }
         }
         "drop" => crate::dropped(app, vec![rest.into()]),
         "getspeech" => match crate::speech_setup::install(app) {

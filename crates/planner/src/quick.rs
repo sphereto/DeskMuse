@@ -19,6 +19,10 @@ pub enum Quick {
     Picture(Picture),
     /// Change the computer's volume.
     Volume(Volume),
+    /// Her own voice: off, or on again.
+    Voice(bool),
+    /// Open a web address in the browser, given as "example.com".
+    Site(String),
     /// Search the web in the browser.
     Search(String),
     /// The weather, in the saved city unless one was named.
@@ -44,8 +48,29 @@ pub enum Volume {
     Mute,
 }
 
-const HELP: &str = "I can tell the time, do sums, check the weather, open apps, search the web, \
-set timers and reminders, keep your list and change the volume.";
+const HELP: &str = "I can open apps and sites, set timers, reminders and alarms, keep your list, check the weather, \
+do sums, search the web, read a file you drop on me and tidy your downloads.";
+
+/// A web address that is only a name, such as "docs.example.com". Never a path or a file, and only the common endings, so
+/// that "notes.txt" is not taken for one.
+fn site(name: &str) -> Option<String> {
+    const ENDINGS: [&str; 16] = [
+        "com", "org", "net", "io", "dev", "edu", "gov", "tv", "app", "ai", "me", "co", "uk", "de",
+        "ph", "jp",
+    ];
+    let name = name.strip_prefix("https://").unwrap_or(name);
+    let name = name.trim_end_matches('/');
+    let parts: Vec<&str> = name.split('.').collect();
+    let fine = |part: &&str| {
+        !part.is_empty()
+            && !part.starts_with('-')
+            && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    (parts.len() >= 2
+        && parts.iter().all(fine)
+        && parts.last().is_some_and(|last| ENDINGS.contains(last)))
+    .then(|| name.to_string())
+}
 
 fn weather(s: &str) -> Option<Quick> {
     let rest = [
@@ -76,7 +101,7 @@ fn weather(s: &str) -> Option<Quick> {
 }
 
 /// Lower case, without the politeness around a command and the punctuation speech recognition adds.
-fn tidy(text: &str) -> String {
+pub fn tidy(text: &str) -> String {
     // Speech recognition puts commas after "okay" and before "please"; a comma inside 1,200 has no space.
     let lower = text.to_lowercase().replace('’', "'").replace(", ", " ");
     let mut s = lower.trim().trim_end_matches(['.', '?', '!', ',']).trim();
@@ -143,6 +168,10 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
         "convert it to png" | "convert to png" | "convert them to png" | "make it a png" => {
             return Some(Quick::Picture(Picture::ToPng));
         }
+        "mute yourself" | "mute your voice" | "don't talk" => return Some(Quick::Voice(false)),
+        "unmute yourself" | "unmute your voice" | "you can talk" | "you can talk again" => {
+            return Some(Quick::Voice(true));
+        }
         "volume up" | "turn it up" | "turn up the volume" | "turn the volume up" | "louder" => {
             return Some(Quick::Volume(Volume::Up));
         }
@@ -167,6 +196,13 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
     ];
     if let Some(query) = search.iter().find_map(|lead| s.strip_prefix(lead)) {
         return Some(Quick::Search(query.to_string()));
+    }
+    if let Some(site) = ["open ", "go to ", "visit "]
+        .iter()
+        .find_map(|lead| s.strip_prefix(lead))
+        .and_then(site)
+    {
+        return Some(Quick::Site(site));
     }
     for (verb, sure) in [("open ", true), ("launch ", true), ("start ", false)] {
         if let Some(name) = s.strip_prefix(verb) {
@@ -455,6 +491,20 @@ mod tests {
         assert_eq!(ask("Volume down."), Some(Quick::Volume(Volume::Down)));
         assert_eq!(ask("unmute"), Some(Quick::Volume(Volume::Mute)));
         assert_eq!(ask("stop by the shop later"), None);
+        assert_eq!(ask("Mute yourself."), Some(Quick::Voice(false)));
+        assert_eq!(
+            ask("go to YouTube.com"),
+            Some(Quick::Site("youtube.com".into()))
+        );
+        for text in [
+            "go to bed",
+            "go to my.server/admin",
+            "visit evil.com/x?y",
+            "go to a..com",
+        ] {
+            assert_eq!(ask(text), None, "{text}");
+        }
+        assert!(matches!(ask("open notes.txt"), Some(Quick::Open { .. })));
     }
 
     #[test]

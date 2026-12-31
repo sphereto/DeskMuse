@@ -1,4 +1,4 @@
-//! The floating input bar, the history window and the Plans / Memory / Settings panel. Only the bar shows by itself.
+//! The floating input bar, the history window and the Plans / Memory / Assistant / Settings panel. Only the bar shows by itself.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -14,6 +14,8 @@ const PANEL: &str = "panel";
 
 /// A reminder came due before the windows were made.
 static DUE_EARLY: AtomicBool = AtomicBool::new(false);
+/// She asked something before the windows were made, or during a full-screen app.
+static QUESTION_WAITS: AtomicBool = AtomicBool::new(false);
 
 const BAR_WIDTH: f64 = 440.0;
 const BAR_HEIGHT: f64 = 72.0;
@@ -37,6 +39,9 @@ pub fn open(app: &AppHandle) {
             && !app.state::<crate::Fullscreen>().0.load(Ordering::SeqCst)
         {
             show_due(&app);
+        }
+        if QUESTION_WAITS.load(Ordering::SeqCst) {
+            show_question(&app);
         }
         watch_fullscreen(&app);
     });
@@ -140,6 +145,8 @@ fn watch_fullscreen(app: &AppHandle) {
                     let _ = window.hide();
                 }
             }
+        } else if QUESTION_WAITS.load(Ordering::SeqCst) {
+            show_question(app);
         }
     }
 }
@@ -173,16 +180,39 @@ pub fn show_history(app: &AppHandle) {
     let _ = history.set_focus();
 }
 
-/// Opens the panel on one of its pages: "plans", "memory" or "settings".
+pub fn hide_panel(app: &AppHandle) {
+    QUESTION_WAITS.store(false, Ordering::SeqCst);
+    if let Some(panel) = app.get_webview_window(PANEL) {
+        let _ = panel.hide();
+    }
+}
+
+/// Opens the panel on one of its pages: "plans", "memory", "assistant" or "settings".
 pub fn show_panel(app: &AppHandle, tab: &str, focus: bool) {
     let Some(panel) = app.get_webview_window(PANEL) else {
         return;
     };
     let _ = app.emit_to(PANEL, "ui-panel-tab", tab);
+    let _ = panel.set_always_on_top(false);
     let _ = panel.unminimize();
     let _ = panel.show();
     if focus {
         let _ = panel.set_focus();
+    }
+}
+
+/// Shows her question in the panel. In front of everything until it is put away: asked aloud from inside another program,
+/// it would otherwise open behind that. Waits if it cannot be shown now.
+pub fn show_question(app: &AppHandle) {
+    let covered = app.state::<crate::Fullscreen>().0.load(Ordering::SeqCst);
+    let waits = covered || app.get_webview_window(PANEL).is_none();
+    QUESTION_WAITS.store(waits, Ordering::SeqCst);
+    if waits {
+        return;
+    }
+    show_panel(app, "assistant", true);
+    if let Some(panel) = app.get_webview_window(PANEL) {
+        let _ = panel.set_always_on_top(true);
     }
 }
 
@@ -225,9 +255,7 @@ pub async fn ui_history_hide(app: AppHandle) {
 
 #[tauri::command]
 pub async fn ui_panel_hide(app: AppHandle) {
-    if let Some(panel) = app.get_webview_window(PANEL) {
-        let _ = panel.hide();
-    }
+    hide_panel(&app);
 }
 
 /// Starts listening at the input bar, or stops if it already is.

@@ -13,6 +13,7 @@ import ctypes
 import json
 import os
 import pathlib
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,6 +117,18 @@ def main():
     clip = out / "dance.test.vrma"
     clip.write_bytes(small_clip())
 
+    # An untidy folder. The files are made to look an hour old: she leaves alone what may still be downloading.
+    untidy = out / "untidy" / "Stuff"
+    shutil.rmtree(untidy, ignore_errors=True)
+    untidy.mkdir(parents=True)
+    old = time.time() - 3600
+    loose = ["cat.png", "dog.jpg", "song.mp3", "letter.pdf", "notes.txt", "photos.zip"]
+    for name in loose:
+        (untidy / name).write_text(name, encoding="utf-8")
+        os.utime(untidy / name, (old, old))
+    if WINDOWS:
+        subprocess.run(["powershell", "-NoProfile", "-Command", "Set-Clipboard -Value 'a copied line'"], check=False)
+
     steps = [
         "wait 15",
         "say what's 15% of 1200",
@@ -135,6 +148,23 @@ def main():
         "wait 16",
         "answer",
         "wait 6",
+        "say when I say tea break, add biscuits to my list and set a 9 minute timer",
+        "wait 3",
+        "say tea break",
+        "wait 4",
+        f"drop {untidy}",
+        "wait 3",
+        "say yes",
+        "wait 4",
+        "yes",
+        "wait 4",
+        f"drop {untidy / 'Documents' / 'notes.txt'}",
+        "wait 3",
+        "say summarize it",
+        "wait 3",
+        "say put them back",
+        "wait 4",
+        "copied",
     ]
     steps += [f"drop {broken}", "wait 5", f"drop {MODEL}", "wait 20", f"drop {clip}", "wait 5"]
     if args.speech:
@@ -144,6 +174,8 @@ def main():
     env = dict(
         os.environ,
         COMPANION_LOG="1",
+        # Only used where there is no Windows clipboard.
+        COMPANION_FAKE_CLIPBOARD="a copied line",
         COMPANION_DATA_DIR=str(data),
         COMPANION_SCRIPT=str(out / "script.txt"),
         # Only in case this script dies: it closes the app itself, once the steps are done.
@@ -216,6 +248,14 @@ def main():
         ("another character was put on", text.count("[renderer] character: ") >= 2),
         ("a dropped animation was learned", "[renderer] clip loaded: dance.test" in text),
         ("no page asked for something that is not there", "not found" not in low),
+    ]
+    checks += [
+        ("a routine did both its things", "biscuits\u201d to your list. timer set" in low),
+        ("she asked before moving files", "sort 6 files into folders. shall i?" in low),
+        ("she sorted them once allowed", "all tidy! i sorted 6 files" in low),
+        ("she put them all back", "back where it was" in low and sorted(p.name for p in untidy.iterdir()) == sorted(loose)),
+        ("without an AI she says so", "i need an ai for that" in low),
+        ("she can read the clipboard", '[selftest] copied: some("a copied line")' in low),
     ]
     if WINDOWS:
         checks.append(("Notepad really opened", notepad_opened))

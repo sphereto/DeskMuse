@@ -54,6 +54,8 @@ pub struct Settings {
     pub big_reminders: bool,
     /// She sees which app is in front (a game, a video, work), and gets sleepy at night.
     pub notices: bool,
+    /// She asks before the text of a file (or of the clipboard) goes to an AI service.
+    pub ask_before_sending: bool,
 }
 
 /// The graphics choices, the default first. "auto" is "medium", drawn less often while on battery.
@@ -89,6 +91,7 @@ impl Default for Settings {
             talks_first: true,
             big_reminders: true,
             notices: true,
+            ask_before_sending: true,
         }
     }
 }
@@ -175,6 +178,7 @@ impl Settings {
         self.talks_first = stored.talks_first;
         self.big_reminders = stored.big_reminders;
         self.notices = stored.notices;
+        self.ask_before_sending = stored.ask_before_sending;
     }
 
     /// Checks the whole combination as if it were being started, returning the reason it would not work.
@@ -353,6 +357,7 @@ mod tests {
             talks_first: false,
             big_reminders: false,
             notices: false,
+            ask_before_sending: false,
             ..Settings::default()
         };
         let mut from_form = anthropic();

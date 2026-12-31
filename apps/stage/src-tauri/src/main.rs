@@ -17,6 +17,7 @@ mod character;
 mod clips;
 mod engine;
 mod floating;
+mod helper;
 mod listen;
 mod music;
 mod perception;
@@ -331,6 +332,7 @@ struct HerView {
     temperament: &'static str,
     talks_first: bool,
     big_reminders: bool,
+    ask_before_sending: bool,
     notices: bool,
     /// She wears a model the user gave her.
     own_character: bool,
@@ -361,6 +363,7 @@ struct HerChoices {
     temperament: Option<String>,
     talks_first: Option<bool>,
     big_reminders: Option<bool>,
+    ask_before_sending: Option<bool>,
     notices: Option<bool>,
 }
 
@@ -405,6 +408,20 @@ fn apply_mute(app: &AppHandle, muted: bool) {
     }
 }
 
+/// Mutes her or lets her speak again, and keeps it that way.
+fn set_mute(app: &AppHandle, muted: bool) {
+    let mut settings = saved_settings(app);
+    settings.voice_muted = muted;
+    if let Some(path) = app.state::<engine::SettingsFile>().0.as_deref()
+        && let Err(e) = settings.save(path)
+    {
+        eprintln!("warning: could not save the settings: {e}");
+    }
+    apply_mute(app, muted);
+    // The settings page shows it too.
+    let _ = app.emit("her-changed", ());
+}
+
 fn saved_settings(app: &AppHandle) -> provider::settings::Settings {
     app.state::<engine::SettingsFile>()
         .0
@@ -426,6 +443,7 @@ fn her_get(app: AppHandle) -> HerView {
         temperament: engine::temperament(&settings),
         talks_first: settings.talks_first,
         big_reminders: settings.big_reminders,
+        ask_before_sending: settings.ask_before_sending,
         notices: settings.notices,
         own_character: character::is_own(&app),
         speech: speech_setup::state(&app),
@@ -466,6 +484,9 @@ fn her_set(
     settings.temperament = engine::temperament(&settings).into();
     settings.talks_first = choices.talks_first.unwrap_or(settings.talks_first);
     settings.big_reminders = choices.big_reminders.unwrap_or(settings.big_reminders);
+    settings.ask_before_sending = choices
+        .ask_before_sending
+        .unwrap_or(settings.ask_before_sending);
     settings.notices = choices.notices.unwrap_or(settings.notices);
     // Before saving, so a key another program owns is never saved.
     if settings.talk_key() != old_key {
@@ -517,6 +538,15 @@ fn plans_edit(
     engine: State<'_, engine::EngineHandle>,
 ) -> Result<plans::PlansView, String> {
     engine.plans(op)
+}
+
+/// The panel's Assistant page: look, answer a question, or change a routine.
+#[tauri::command]
+fn helper_edit(
+    op: helper::HelperOp,
+    engine: State<'_, engine::EngineHandle>,
+) -> Result<helper::HelperView, String> {
+    engine.helper(op)
 }
 
 #[tauri::command]
@@ -922,9 +952,9 @@ pub(crate) fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
         let Some(line) = planner::dropped::describe(&paths) else {
             return;
         };
-        if let Err(e) = app.state::<engine::EngineHandle>().say(line) {
-            eprintln!("warning: {e}");
-        }
+        let offer = helper::offer_for(&paths);
+        app.state::<engine::EngineHandle>()
+            .news(helper::News::Dropped { line, offer });
     });
 }
 
@@ -1016,6 +1046,7 @@ fn main() {
             autostart_set,
             plans_get,
             plans_edit,
+            helper_edit,
             due_answer,
             clips::list_animations,
             clips::read_animation,

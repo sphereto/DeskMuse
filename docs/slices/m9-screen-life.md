@@ -17,8 +17,8 @@ To look at it in a browser tab: `?due=tea`, `?due=&kind=alarm&times=3`, `?muted=
 
 - Clips would replace the movements made in code: a slot for knocking, one for sleeping, one for a yawn.
 - Peeking out from behind a window. She is always in front, so it needs her picture cut off at the window's edge.
-- **The assistant half:** summaries of dropped text and files, one request that does several things, and permission
-  prompts with a log before she may change anything.
+
+The assistant half is built; see `m10-assistant.md`.
 
 ## What to try on Windows
 

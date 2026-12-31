@@ -22,6 +22,7 @@ sim = { path = "../../../crates/sim" }
 provider = { path = "../../../crates/provider" }
 memory = { path = "../../../crates/memory" }
 heart = { path = "../../../crates/heart" }
+desk = { path = "../../../crates/desk" }
 planner = { path = "../../../crates/planner" }
 egress = { path = "../../../crates/egress" }
 voice = { path = "../../../crates/voice" }

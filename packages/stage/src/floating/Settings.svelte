@@ -65,6 +65,7 @@
       talksFirst: her.talksFirst,
       bigReminders: her.bigReminders,
       notices: her.notices,
+      askBeforeSending: her.askBeforeSending,
     };
     // A key another program owns is refused, so show what is still in force.
     bridge.invoke("her_set", { choices }).catch(async (error) => {
@@ -260,6 +261,12 @@
         </Row>
       {/if}
     </form>
+    {#if her && showFields}
+      <Row>
+        <label class="grow" for="asksend">Ask before sending a file<br /><span class="muted">Or copied text. An AI on this PC never asks.</span></label>
+        <Switch id="asksend" bind:checked={her.askBeforeSending} onchange={apply} />
+      </Row>
+    {/if}
   </Card>
   <p class={["note", { failed: aiFailed }]} role="status">{aiMessage}</p>
 

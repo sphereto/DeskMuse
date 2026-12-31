@@ -7,6 +7,7 @@
 use crate::wire;
 use crate::{Prices, Provider, ProviderError, Reply, Request};
 use egress::{EgressError, Gateway, HttpRequest, Policy, Transport, redact};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -56,7 +57,9 @@ fn wall_clock_ms() -> u64 {
 impl<T: Transport> HttpProvider<T> {
     /// Fails if the base address breaks the gateway's rules (for example plain http to another computer).
     pub fn new(config: HttpConfig, transport: T) -> Result<Self, String> {
-        let policy = Policy::for_url(&config.base_url).map_err(|e| e.to_string())?;
+        let mut policy = Policy::for_url(&config.base_url).map_err(|e| e.to_string())?;
+        // Room for a document the user handed over (`desk::task` limits those to 60,000 bytes).
+        policy.max_request_bytes = 192 * 1024;
         Ok(Self {
             config,
             gateway: Gateway::new(policy, transport),
@@ -125,7 +128,10 @@ impl<T: Transport> Provider for HttpProvider<T> {
     fn complete(&mut self, request: &Request) -> Result<Reply, ProviderError> {
         let http = self.http_request(request);
         let now = (self.clock)();
-        let response = match self.gateway.post(&http, now) {
+        // A long answer takes a while to write, above all on this computer.
+        let writing = Duration::from_millis(40 * u64::from(request.max_tokens));
+        let timeout = self.gateway.policy().timeout + writing;
+        let response = match self.gateway.post_within(&http, now, timeout) {
             Ok(response) => response,
             Err(EgressError::Denied(why)) => {
                 // Our own rules said no (not the service); retrying will not help until something changes.
@@ -170,7 +176,6 @@ mod tests {
     use super::*;
     use egress::HttpResponse;
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
 
     /// Answers with a fixed response and remembers what it was asked.
     struct Canned {

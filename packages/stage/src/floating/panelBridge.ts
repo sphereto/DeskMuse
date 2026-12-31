@@ -4,6 +4,15 @@ import type { SettingsView } from "../aisettings";
 import type { MemoryView } from "../memoryview";
 import type { PlansView } from "../plansview";
 
+/** The Assistant page: what needs a yes, her routines and what she did. */
+export interface HelperView {
+  ask: { id: number; title: string; detail: string; yes: string } | null;
+  routines: { name: string; steps: string[] }[];
+  log: { atMs: number; what: string }[];
+  canPutBack: boolean;
+  problem: string | null;
+}
+
 export interface HerView {
   gravity: boolean;
   lifeSimulation: boolean;
@@ -17,6 +26,7 @@ export interface HerView {
   temperament: string;
   talksFirst: boolean;
   bigReminders: boolean;
+  askBeforeSending: boolean;
   notices: boolean;
   ownCharacter: boolean;
   speech: "ready" | "missing" | "downloading" | "unavailable";
@@ -26,7 +36,7 @@ export interface HerView {
   clips: string[];
 }
 
-export type Tab = "plans" | "memory" | "settings";
+export type Tab = "plans" | "memory" | "assistant" | "settings";
 
 export interface PanelBridge {
   invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
@@ -98,6 +108,21 @@ function demoBridge(): PanelBridge {
     envOverride: false,
     canSave: true,
   };
+  const helper: HelperView = {
+    ask: {
+      id: 1,
+      title: "Send lease.pdf to Anthropic?",
+      detail: "About 2,400 words. It begins: “This lease is made between the landlord and the tenant named below…”",
+      yes: "Send it",
+    },
+    routines: [{ name: "study time", steps: ["open Notepad", "set a timer for 25 minutes", "mute yourself"] }],
+    log: [
+      { atMs: Date.now() - 60_000, what: "Sorted 34 files in Downloads" },
+      { atMs: Date.now() - 3_600_000, what: "Opened Notepad" },
+    ],
+    canPutBack: true,
+    problem: null,
+  };
   const her: HerView = {
     gravity: false,
     lifeSimulation: false,
@@ -111,6 +136,7 @@ function demoBridge(): PanelBridge {
     temperament: "sweet",
     talksFirst: true,
     bigReminders: true,
+    askBeforeSending: true,
     notices: true,
     ownCharacter: true,
     speech: "missing",
@@ -129,6 +155,7 @@ function demoBridge(): PanelBridge {
         memory_set_enabled: memory,
         ai_settings_get: settings,
         her_get: her,
+        helper_edit: helper,
       };
       return structuredClone(views[command]) as T;
     },

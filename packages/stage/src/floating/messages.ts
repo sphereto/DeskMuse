@@ -4,6 +4,8 @@ export interface Message {
   id: string;
   from: "user" | "assistant";
   text: string;
+  /** Set for a longer text she made, such as a summary. It can be copied. */
+  title?: string;
   /** Milliseconds since 1970, or 0 for lines remembered from an earlier run. */
   time: number;
   status: "sent" | "failed" | "earlier";

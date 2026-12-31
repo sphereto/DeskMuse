@@ -5,6 +5,7 @@
 //! There is no polling. The thread waits on a channel with a timeout equal to "time until the brain's next
 //! deadline", so it wakes up exactly when something changes or when the Stage asks for something.
 
+use crate::helper::{Helper, HelperOp, HelperView, News, Next, Service};
 use crate::plans::{self, PlanOp, PlansView};
 use brain::life::{self, Loaded};
 use brain::{ActivitiesProfile, BodyView, Brain, Event, Floor, Perch};
@@ -13,7 +14,7 @@ use memory::Memory;
 use memory::vault::KeyKeeper;
 use planner::loose::{INSTRUCTIONS, Reading, needs_help, read_answer};
 use planner::{Kind, TimeZone};
-use provider::ai::{Ai, Begin};
+use provider::ai::{Ai, Begin, Skip};
 use provider::budget::{Budget, BudgetConfig, Status};
 use provider::http::HttpProvider;
 use provider::mock::MockProvider;
@@ -124,6 +125,13 @@ enum Command {
         op: PlanOp,
         reply: Sender<PlansView>,
     },
+    /// Slow work of hers as an assistant came back.
+    News(News),
+    /// The panel's Assistant page.
+    Helper {
+        op: HelperOp,
+        reply: Sender<HelperView>,
+    },
     /// Her behaviour switches changed (see `Mode`).
     Mode(Mode),
     /// The AI settings changed: build the provider again.
@@ -193,6 +201,30 @@ impl EngineHandle {
         answer
             .recv_timeout(Duration::from_secs(2))
             .map_err(|_| "the engine did not answer".to_string())
+    }
+
+    /// Passes on finished work. Does not wait.
+    pub fn news(&self, news: News) {
+        let _ = self.commands.send(Command::News(news));
+    }
+
+    pub fn helper(&self, op: HelperOp) -> Result<HelperView, String> {
+        let (reply, answer) = mpsc::channel();
+        self.commands
+            .send(Command::Helper { op, reply })
+            .map_err(|_| "the engine has stopped".to_string())?;
+        answer
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the engine did not answer".to_string())
+    }
+
+    /// Presses the button for whatever she is asking (for the test script).
+    pub fn allow(&self) -> Result<(), String> {
+        let id = self
+            .helper(HelperOp::View)?
+            .asked()
+            .ok_or("she is not asking anything")?;
+        self.helper(HelperOp::Answer { id, yes: true }).map(drop)
     }
 
     /// Applies the behaviour switches. Does not wait.
@@ -302,13 +334,16 @@ pub fn spawn(app: AppHandle) -> Result<EngineHandle, String> {
         eprintln!("warning: her saved memory could not be opened; it is left as it is");
     }
     let plans = plans::Plans::open(&memory);
+    let helper = Helper::open(&memory);
     let mut services = Services {
         rebuild,
         plans,
+        helper,
         memory,
         heart: None,
         big_reminders: true,
         notices: true,
+        ask_before_sending: true,
         settings_file: settings_file.clone(),
     };
     app.manage(SettingsFile(settings_file));
@@ -346,6 +381,7 @@ struct AiState {
     ai: Ai,
     jobs: Sender<Request>,
     budget_path: Option<PathBuf>,
+    service: Service,
 }
 
 /// What the chat window's footer shows.
@@ -475,11 +511,13 @@ struct Services {
     rebuild: Rebuild,
     memory: Memory,
     plans: plans::Plans,
+    helper: Helper,
     /// `None` while her memory is locked: she cannot tell whether she knows the user.
     heart: Option<Heart>,
     /// The settings of those names.
     big_reminders: bool,
     notices: bool,
+    ask_before_sending: bool,
     settings_file: Option<PathBuf>,
 }
 
@@ -521,6 +559,7 @@ impl Services {
             .unwrap_or_default();
         self.big_reminders = settings.big_reminders;
         self.notices = settings.notices;
+        self.ask_before_sending = settings.ask_before_sending;
         if let Some(heart) = &mut self.heart {
             let temperament = temperament(&settings);
             heart.set_character(temperament, settings.talks_first);
@@ -636,6 +675,7 @@ fn build_ai(
             return None;
         }
     };
+    let service = service_of(&setup);
     let mut provider: Box<dyn Provider> = match setup {
         Setup::Off => return None,
         Setup::Mock(mode) => Box::new(MockProvider::from_mode(&mode)?),
@@ -693,7 +733,30 @@ fn build_ai(
         ai,
         jobs,
         budget_path: budget_path.map(PathBuf::from),
+        service,
     })
+}
+
+/// Where something handed to this AI ends up.
+fn service_of(setup: &Setup) -> Service {
+    let Setup::Http(config) = setup else {
+        return Service {
+            name: "the pretend AI".into(),
+            local: false,
+        };
+    };
+    let hosts = egress::Policy::for_url(&config.base_url)
+        .map(|policy| policy.allowed_hosts)
+        .unwrap_or_default();
+    let host = hosts.into_iter().next().unwrap_or_default();
+    Service {
+        local: matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]"),
+        name: if host == "api.anthropic.com" {
+            "Anthropic".into()
+        } else {
+            host
+        },
+    }
 }
 
 /// Where a loosely worded request stands.
@@ -766,6 +829,93 @@ fn answer(
     // The footer of the chat window shows the meter; tell it to look again.
     let _ = app.emit("ai-changed", ());
 }
+
+/// Carries out what came of a request to the assistant, and says so.
+fn carry_out(
+    brain: &mut Brain,
+    app: &AppHandle,
+    ai: &mut Option<AiState>,
+    services: &mut Services,
+    next: Next,
+    said: Option<&str>,
+    now: u64,
+) {
+    let line = match next {
+        Next::Say(line) => line,
+        Next::Run(steps) => {
+            let lines: Vec<String> = steps
+                .iter()
+                .filter_map(|step| {
+                    let done = services.plans.chat(&services.memory, step, unix_ms());
+                    done.or_else(|| crate::quick::answer(app, step, unix_ms()))
+                })
+                .collect();
+            let _ = app.emit("plans-changed", ());
+            let all = lines.join(" ");
+            // A problem is always said in full.
+            let problem = lines.iter().find(|line| line.contains("couldn"));
+            match problem {
+                Some(problem) if all.chars().count() > LONG_LINE => problem.clone(),
+                None if all.chars().count() > LONG_LINE => {
+                    format!("Done! That was {} things.", lines.len())
+                }
+                _ => all,
+            }
+        }
+        Next::Send(material) => {
+            match ai.as_mut() {
+                None => "I need an AI for that. You can connect one in Settings, under AI.".into(),
+                Some(state) => {
+                    let (instructions, message) = material.request();
+                    let max = material.task.max_tokens();
+                    match state
+                    .ai
+                    .begin_job(&instructions, &message, max, now, unix_ms())
+                {
+                    Begin::Ask(job) => {
+                        if state.jobs.send(job).is_ok() {
+                            services
+                                .helper
+                                .sent(&services.memory, unix_ms(), material, &state.service);
+                            "Reading\u{2026}".into()
+                        } else {
+                            let error = ProviderError::Unavailable {
+                                message: "the AI worker stopped".into(),
+                            };
+                            state.ai.finish(Err(error), now, unix_ms());
+                            "The AI isn\u{2019}t answering just now.".into()
+                        }
+                    }
+                    Begin::Skip(Skip::Busy) => {
+                        "I\u{2019}m still thinking about something else. Ask me again in a moment.".into()
+                    }
+                    Begin::Skip(Skip::Paused) => {
+                        "The AI isn\u{2019}t answering just now. Try again in a few minutes.".into()
+                    }
+                    Begin::Skip(Skip::Budget(_)) => {
+                        "The AI budget is used up for now. You can raise it in Settings.".into()
+                    }
+                }
+                }
+            }
+        }
+    };
+    if crate::logging() {
+        eprintln!("[engine] assistant: {said:?} -> {line:?}");
+    }
+    let event = match said {
+        Some(said) => match brain.chat_with(now, said, Some(line)) {
+            Some(turn) => turn.event,
+            None => return,
+        },
+        None => brain.announce(now, &line),
+    };
+    let _ = announce(app, event);
+    let _ = app.emit("helper-changed", ());
+}
+
+/// More than this is too much to say in one go.
+const LONG_LINE: usize = 160;
 
 fn save_budget(state: &AiState) {
     if let Some(path) = &state.budget_path
@@ -1160,6 +1310,22 @@ fn run(
             if let Some(heart) = &mut services.heart {
                 heart.talked(unix_ms());
             }
+            // Reading a file, tidying, a routine, or several things at once.
+            let service = ai.as_ref().map(|state| state.service.clone());
+            let asking = services.helper.is_asking();
+            if let Some(next) =
+                services
+                    .helper
+                    .hear(app, &services.memory, &text, unix_ms(), service.as_ref())
+            {
+                loose.waiting = None;
+                // Answered by typing or speaking, so the question in the panel is over too.
+                if asking && !services.helper.is_asking() {
+                    crate::floating::hide_panel(app);
+                }
+                carry_out(brain, app, &mut ai, services, next, Some(&text), now);
+                continue;
+            }
             // A loosely worded request, or the answer to "when?", goes to the AI to be put into plain words.
             let chat_as_is = loose.pass.take().is_some_and(|passed| passed == text);
             if !chat_as_is
@@ -1286,8 +1452,61 @@ fn run(
                 let _ = announce(app, brain.announce(now_ms(), &line));
                 let _ = app.emit("plans-changed", ());
             }
+        } else if let Some(Command::News(news)) = command {
+            let service = ai.as_ref().map(|state| state.service.clone());
+            let asking = services.helper.is_asking();
+            let next = services.helper.news(
+                &services.memory,
+                news,
+                unix_ms(),
+                service.as_ref(),
+                services.ask_before_sending,
+            );
+            if let Some(next) = next {
+                carry_out(brain, app, &mut ai, services, next, None, now_ms());
+                // The question itself stands in the panel, not on the Stage (ADR-0015).
+                if !asking && services.helper.is_asking() {
+                    crate::floating::show_question(app);
+                }
+            } else {
+                let _ = app.emit("helper-changed", ());
+            }
+        } else if let Some(Command::Helper { op, reply }) = command {
+            let answered = matches!(op, HelperOp::Answer { .. });
+            let (view, next) = services.helper.edit(app, &services.memory, op, unix_ms());
+            let _ = reply.send(view);
+            if let Some(next) = next {
+                if answered {
+                    crate::floating::hide_panel(app);
+                }
+                carry_out(brain, app, &mut ai, services, next, None, now_ms());
+            }
         } else if let Some(Command::ChatReply { user, result }) = command {
             let now = now_ms();
+            if let Some(job) = services.helper.job.take() {
+                let mut text = None;
+                if let Some(state) = ai.as_mut() {
+                    let done = state.ai.finish_job(result, now, unix_ms());
+                    if let Some(error) = &done.error {
+                        eprintln!("warning: the AI could not read it: {error}");
+                    }
+                    text = done.text;
+                    save_budget(state);
+                }
+                let (line, written) = job.result(text.as_deref());
+                if crate::logging() {
+                    eprintln!("[engine] assistant read it: {}", text.is_some());
+                }
+                let _ = announce(app, brain.announce(now, &line));
+                if let Some(written) = written {
+                    let _ = app.emit("written", written);
+                    if !is_fullscreen(app) {
+                        crate::floating::show_history(app);
+                    }
+                }
+                let _ = app.emit("ai-changed", ());
+                continue;
+            }
             let mut text = None;
             if let Some(state) = ai.as_mut() {
                 let done = state.ai.finish(result, now, unix_ms());
@@ -1392,6 +1611,7 @@ fn run(
                 after_memory_change(brain, &services.memory, now);
                 // Unlocking makes the saved plans readable again.
                 services.plans.reload(&services.memory);
+                services.helper.reload(&services.memory);
                 services.apply_character(brain);
             }
             let mut view = memory_view(&services.memory, services.heart.as_ref(), now);

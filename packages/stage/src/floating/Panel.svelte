@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import Assistant from "./Assistant.svelte";
   import Memory from "./Memory.svelte";
-  import type { PanelBridge, Tab } from "./panelBridge";
+  import type { HelperView, PanelBridge, Tab } from "./panelBridge";
   import Plans from "./Plans.svelte";
   import Settings from "./Settings.svelte";
   import Header from "./ui/Header.svelte";
@@ -12,6 +13,7 @@
   const TABS: { id: Tab; label: string }[] = [
     { id: "plans", label: "Plans" },
     { id: "memory", label: "Memory" },
+    { id: "assistant", label: "Assistant" },
     { id: "settings", label: "Settings" },
   ];
   // svelte-ignore state_referenced_locally
@@ -20,6 +22,13 @@
   let visit = $state(0);
 
   onMount(() => {
+    // A question asked before this page was ready to hear of it.
+    void bridge.invoke<HelperView>("helper_edit", { op: { type: "view" } }).then(
+      (view) => {
+        if (view.ask && tab === "plans") tab = "assistant";
+      },
+      () => {},
+    );
     void bridge.on("ui-panel-tab", (payload) => {
       tab = payload as Tab;
       visit += 1;
@@ -39,6 +48,8 @@
       <Plans {bridge} />
     {:else if tab === "memory"}
       <Memory {bridge} />
+    {:else if tab === "assistant"}
+      <Assistant {bridge} />
     {:else}
       <Settings {bridge} />
     {/if}

@@ -13,7 +13,10 @@ Koharu lives on your Windows desktop. She talks and listens, keeps your reminder
 | “wake me up at 7” | Knock on your screen until you're up (leave the PC on and awake) |
 | “timer 5 minutes tea”, “how long is left?” | Run a timer and say what's left |
 | “what's on my list?” | Read your list and reminders |
-| “open notepad” | Open the app |
+| “open notepad”, “open youtube.com” | Open the app or the site |
+| “when I say study time, open notepad and set a timer for 25 minutes” | Remember it, and do both when you say “study time” |
+| “tidy my downloads” | Sort the files into folders once you say yes, and put them back if you ask |
+| Drop a document on her: “summarize it” | Read it and tell you what matters (needs an AI) |
 | “volume up”, “mute the sound” | Change your PC's volume |
 
 Type to her, or hold **Ctrl+Alt+Space** and speak. Chatting with an AI model is optional: Anthropic, or an OpenAI-style service such as a local Ollama.
@@ -29,6 +32,7 @@ Speaking to her needs a one-time [speech recognition download](docs/slices/m3b-p
 ## Privacy
 
 - The quick commands above are handled on your PC.
+- A document or copied text goes to an AI service only after you say yes to it.
 - She notices whether a game, a video player or a work app is in front, from the program's file only, never its title or contents. That stays on your PC, and Settings turns it off.
 - Speech is turned into text on your PC.
 - Weather sends your city to Open-Meteo, only when you ask.

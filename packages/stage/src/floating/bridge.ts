@@ -2,6 +2,7 @@
 //
 // Events (all broadcast to every window, so the spatial dialogue can listen too):
 //   in:  "said" {text}       an answer from the assistant (already sent by the engine)
+//   in:  "written" {title,text}  a summary or another longer text she made
 //   in:  "you-said" {text}   what was said with the talk key (already sent by the app)
 //   out: "ui-sent" {id,text} a message typed or spoken at the input bar
 //   out: "ui-failed" {id}    that message could not be sent
@@ -20,6 +21,7 @@ export interface Events {
   "ui-failed": { id: string };
   "ui-state": { state: InputState };
   "ai-changed": unknown;
+  written: { title: string; text: string };
   "ui-mic": unknown;
 }
 

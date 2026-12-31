@@ -51,7 +51,11 @@ What is coming up in your life, greetings, personalities and a face that follows
 
 ## M9. She shares your screen
 Filling the screen when something is due, alarms, noticing games, videos and long work, and falling asleep at night are
-built. **Next:** the assistant half, see `m9-screen-life.md`.
+built. See `m9-screen-life.md`.
+
+## M10. The assistant half
+Reading documents and copied text, several things at once, routines, tidying folders, asking first and a log are built; see
+`m10-assistant.md`. **Next:** the installer and a first release.
 
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several
