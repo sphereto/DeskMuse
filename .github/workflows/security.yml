@@ -34,7 +34,7 @@ jobs:
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: 22
-          cache: pnpm
+          # No pnpm cache: nothing is installed here, and saving a cache folder that was never made fails the job.
       - run: pnpm audit --audit-level=moderate
 
   secrets:

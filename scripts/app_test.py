@@ -76,6 +76,16 @@ def notepad_is_running():
     return "notepad.exe" in listing.lower()
 
 
+def wait_for(app, ready, seconds):
+    """Waits until `ready()` is true. Gives up after `seconds`, or when the app has ended."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline and app.poll() is None:
+        if ready():
+            return True
+        time.sleep(0.5)
+    return ready()
+
+
 def main():
     args = argparse.ArgumentParser()
     args.add_argument("--exe", required=True)
@@ -118,11 +128,17 @@ def main():
         COMPANION_LOG="1",
         COMPANION_DATA_DIR=str(data),
         COMPANION_SCRIPT=str(out / "script.txt"),
-        COMPANION_AUTOQUIT_SECS="100",
+        # Only in case this script dies: it closes the app itself, once the steps are done.
+        COMPANION_AUTOQUIT_SECS="600",
     )
     log_path = out / "app.log"
     had_notepad = WINDOWS and notepad_is_running()
     notepad_opened = False
+
+    def logged(words):
+        return words in log_path.read_text(encoding="utf-8", errors="replace")
+
+    # The machine can be many times slower than usual, so wait for things to happen, not for a time.
     with open(log_path, "wb") as log:
         app = subprocess.Popen([args.exe], env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
@@ -130,22 +146,25 @@ def main():
             screenshot(out / "0-intro.png")
             time.sleep(9)
             screenshot(out / "1-started.png")
-            time.sleep(23)
+            if WINDOWS and not had_notepad:
+                notepad_opened = wait_for(app, notepad_is_running, 90)
+            else:
+                time.sleep(23)
             screenshot(out / "2-after-commands.png")
             if WINDOWS:
-                notepad_opened = not had_notepad and notepad_is_running()
                 if notepad_opened:
                     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
-            time.sleep(35)
+            # Two recognitions of up to a minute each (PATIENCE in listen.rs), and the steps before them.
+            if not wait_for(app, lambda: logged("[selftest] finished"), 240):
+                print("the scripted steps did not finish")
             press_talk_key()
+            wait_for(app, lambda: logged("[talk] key down"), 10)
             time.sleep(3)
             screenshot(out / "3-after-talk-key.png")
-            app.wait(timeout=60)
-        except subprocess.TimeoutExpired:
-            pass
         finally:
             if app.poll() is None:
                 app.kill()
+                app.wait()
 
     text = log_path.read_text(encoding="utf-8", errors="replace")
     low = text.lower()

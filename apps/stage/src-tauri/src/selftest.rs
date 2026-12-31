@@ -17,7 +17,11 @@ pub fn spawn(app: &AppHandle) {
     };
     let app = app.clone();
     std::thread::spawn(move || match std::fs::read_to_string(&path) {
-        Ok(script) => script.lines().for_each(|line| step(&app, line.trim())),
+        Ok(script) => {
+            script.lines().for_each(|line| step(&app, line.trim()));
+            // The test script waits for this line.
+            eprintln!("[selftest] finished");
+        }
         Err(e) => eprintln!("[selftest] cannot read {path}: {e}"),
     });
 }
