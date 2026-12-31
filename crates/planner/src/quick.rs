@@ -15,8 +15,8 @@ pub enum Quick {
     Open { name: String, sure: bool },
     /// Stop talking.
     Stop,
-    /// Make the picture last dropped on her smaller.
-    Shrink,
+    /// Change the pictures last dropped on her.
+    Picture(Picture),
     /// Change the computer's volume.
     Volume(Volume),
     /// Search the web in the browser.
@@ -26,6 +26,14 @@ pub enum Quick {
         tomorrow: bool,
         place: Option<String>,
     },
+}
+
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Picture {
+    Shrink,
+    Half,
+    ToJpeg,
+    ToPng,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -109,7 +117,32 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
         | "make it smaller"
         | "make this smaller"
         | "shrink it"
-        | "shrink this" => return Some(Quick::Shrink),
+        | "shrink this"
+        | "compress them"
+        | "compress these"
+        | "make them smaller"
+        | "shrink them" => {
+            return Some(Quick::Picture(Picture::Shrink));
+        }
+        "make it half size"
+        | "make them half size"
+        | "half size"
+        | "halve it"
+        | "halve them"
+        | "resize it to half" => return Some(Quick::Picture(Picture::Half)),
+        "convert it to jpg"
+        | "convert it to jpeg"
+        | "convert to jpg"
+        | "convert to jpeg"
+        | "convert them to jpg"
+        | "convert them to jpeg"
+        | "make it a jpg"
+        | "make it a jpeg" => {
+            return Some(Quick::Picture(Picture::ToJpeg));
+        }
+        "convert it to png" | "convert to png" | "convert them to png" | "make it a png" => {
+            return Some(Quick::Picture(Picture::ToPng));
+        }
         "volume up" | "turn it up" | "turn up the volume" | "turn the volume up" | "louder" => {
             return Some(Quick::Volume(Volume::Up));
         }
@@ -406,7 +439,18 @@ mod tests {
         let ask = |text| parse(text, 0, &TimeZone::UTC);
         assert_eq!(say("What can you do?").as_deref(), Some(HELP));
         assert_eq!(ask("Okay, stop."), Some(Quick::Stop));
-        assert_eq!(ask("Can you compress it?"), Some(Quick::Shrink));
+        assert_eq!(
+            ask("Can you compress it?"),
+            Some(Quick::Picture(Picture::Shrink))
+        );
+        assert_eq!(
+            ask("convert them to PNG"),
+            Some(Quick::Picture(Picture::ToPng))
+        );
+        assert_eq!(
+            ask("make it half size"),
+            Some(Quick::Picture(Picture::Half))
+        );
         assert_eq!(ask("turn it up please"), Some(Quick::Volume(Volume::Up)));
         assert_eq!(ask("Volume down."), Some(Quick::Volume(Volume::Down)));
         assert_eq!(ask("unmute"), Some(Quick::Volume(Volume::Mute)));

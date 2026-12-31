@@ -3,11 +3,11 @@
 use egress::{Gateway, Policy, net::UreqTransport};
 use planner::TimeZone;
 use planner::dropped::size_text;
-use planner::quick::{Quick, Volume, find_app, parse};
+use planner::quick::{Picture, Quick, Volume, find_app, parse};
 use planner::weather::{encode, forecast_url, pick_place, place_url, report};
 use platform_win::apps;
 use platform_win::volume::{self, Key};
-use shrink::Outcome;
+use shrink::{ImageFormat, Job};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use tauri::{AppHandle, Manager};
@@ -28,7 +28,7 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                 None => sure.then(|| format!("I couldn't find an app called {name}.")),
             }
         }
-        Quick::Shrink => Some(shrink_last(app)),
+        Quick::Picture(what) => Some(change_pictures(app, what)),
         Quick::Stop => {
             app.state::<crate::voice::Voice>().stop();
             Some("Okay.".into())
@@ -73,7 +73,7 @@ pub struct LastPicture(Mutex<Dropped>);
 struct Dropped {
     /// Counts drops, so an answer about an earlier one can be told apart.
     id: u64,
-    picture: Option<PathBuf>,
+    paths: Vec<PathBuf>,
     copy: Option<PathBuf>,
 }
 
@@ -85,23 +85,24 @@ impl LastPicture {
     /// Takes note of a new drop and returns its number.
     pub fn set(&self, dropped: &[PathBuf]) -> u64 {
         let mut last = self.lock();
-        last.picture = match dropped {
-            [only] if shrink::format_of(only).is_some() => Some(only.clone()),
-            _ => None,
-        };
+        last.paths = dropped.to_vec();
         last.copy = None;
         last.id += 1;
         last.id
     }
 
-    pub fn get(&self) -> Option<PathBuf> {
-        self.lock().picture.clone()
+    /// What was dropped, as it was dropped.
+    fn paths(&self) -> Vec<PathBuf> {
+        self.lock().paths.clone()
     }
 
-    /// The picture from drop `id`, unless something else has been dropped since.
+    /// The one picture of drop `id`, unless something else has been dropped since.
     pub fn of(&self, id: u64) -> Option<PathBuf> {
         let last = self.lock();
-        last.picture.clone().filter(|_| last.id == id)
+        match last.paths.as_slice() {
+            [only] if last.id == id && shrink::format_of(only).is_some() => Some(only.clone()),
+            _ => None,
+        }
     }
 
     pub fn saved(&self, id: u64, copy: PathBuf) {
@@ -117,26 +118,61 @@ impl LastPicture {
     }
 }
 
-fn shrink_last(app: &AppHandle) -> String {
-    let Some(picture) = app.state::<LastPicture>().get() else {
-        return "Drop one JPEG or PNG picture on me first.".into();
+/// More than this at once would keep her busy too long.
+const MOST: usize = 50;
+
+fn change_pictures(app: &AppHandle, what: Picture) -> String {
+    let dropped = app.state::<LastPicture>().paths();
+    if dropped.is_empty() {
+        return "Drop a JPEG or PNG picture on me first.".into();
+    }
+    let job = match what {
+        Picture::Shrink => Job::Shrink,
+        Picture::Half => Job::Half,
+        Picture::ToJpeg => Job::To(ImageFormat::Jpeg),
+        Picture::ToPng => Job::To(ImageFormat::Png),
     };
-    // A big photo takes a few seconds, so the result comes later from another thread.
-    say_later(app, move || match shrink::shrink(&picture) {
-        Ok(Outcome::Saved {
-            copy,
-            before,
-            after,
-        }) => format!(
-            "Saved {} next to it, {} down to {}.",
-            copy.file_name().unwrap_or_default().to_string_lossy(),
-            size_text(before),
-            size_text(after)
-        ),
-        Ok(Outcome::AlreadySmall) => "That one is already about as small as I can make it.".into(),
-        Err(why) => why,
-    });
+    // Big photos take a few seconds, so the result comes later from another thread.
+    say_later(app, move || work_through(&shrink::pictures(&dropped), job));
     "Working on it.".into()
+}
+
+fn work_through(pictures: &[PathBuf], job: Job) -> String {
+    if pictures.is_empty() {
+        return "I found no JPEG or PNG pictures there.".into();
+    }
+    if pictures.len() > MOST {
+        return format!("That is more than {MOST} pictures. Give me fewer at a time.");
+    }
+    let shrink::Tally {
+        saved,
+        before,
+        after,
+        left,
+        why,
+    } = shrink::run_all(pictures, job);
+    let sizes = format!("{} down to {}", size_text(before), size_text(after));
+    match saved.as_slice() {
+        [] => why.unwrap_or_else(|| "Nothing there would get any smaller.".into()),
+        [only] if left == 0 => {
+            let name = only.file_name().unwrap_or_default().to_string_lossy();
+            match job {
+                Job::Shrink => format!("Saved {name} next to it, {sizes}."),
+                _ => format!("Saved {name} next to it."),
+            }
+        }
+        many => {
+            let mut line = format!("Saved {} new copies next to the originals", many.len());
+            if job == Job::Shrink {
+                line.push_str(&format!(", {sizes}"));
+            }
+            line.push('.');
+            if left > 0 {
+                line.push_str(&format!(" I left {left} alone."));
+            }
+            line
+        }
+    }
 }
 
 /// Says the line `work` comes back with, aloud if the question was asked aloud.

@@ -12,6 +12,10 @@ After dropping one JPEG or PNG, you can also say or type `compress it` or `make 
 original, which is never changed. A JPEG is saved again at quality 80 and loses camera details such as location. A PNG
 is packed harder with the same pixels. If the copy would not be smaller, nothing is saved.
 
+Spoken or typed, after a drop: `compress them`, `make it half size`, `convert it to png` or `convert it to jpg`. These
+work on one picture, several, or the pictures directly inside a dropped folder (50 at most). Converting to JPEG puts
+see-through parts on white.
+
 ## What to try on Windows
 
 - Drag a file onto her and let go, both slowly and quickly.
@@ -20,4 +24,4 @@ is packed harder with the same pixels. If the copy would not be smaller, nothing
 
 ## Not built
 
-Dragging the copy out, comparing before and after, other formats, and several pictures at once.
+Dragging the copy out, comparing before and after, other formats.
