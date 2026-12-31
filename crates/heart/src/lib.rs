@@ -7,10 +7,12 @@
 
 mod coming;
 mod lines;
+mod screen;
 
 pub use coming::{Outcome, Tone, month_and_day};
 pub use jiff::tz::TimeZone;
 pub use lines::{Lines, TEMPERAMENTS};
+pub use screen::Doing;
 
 use coming::{calls_off, find, is_told, local, names, outcome, words};
 use jiff::ToSpan;
@@ -28,6 +30,8 @@ const AWAY_MS: u64 = HOUR_MS;
 const QUIET_MS: u64 = 20 * MINUTE_MS;
 /// She does not change the subject of a conversation this recent.
 const TALKING_MS: u64 = 2 * MINUTE_MS;
+/// The same for a word about a game or a break, which cannot wait as long.
+const SCREEN_QUIET_MS: u64 = 3 * MINUTE_MS;
 /// How long after her question an answer still counts as one.
 const ANSWER_MS: u64 = 10 * MINUTE_MS;
 /// Asking later than this would be odd.
@@ -68,6 +72,8 @@ pub struct Now<'a> {
     pub idle_ms: u64,
     /// A full-screen app is in front.
     pub busy: bool,
+    /// `Other` while she is not to look.
+    pub doing: Doing,
     pub name: Option<&'a str>,
     /// As the user said it ("March 3").
     pub birthday: Option<&'a str>,
@@ -95,6 +101,7 @@ pub struct Heart {
     last_chat_ms: u64,
     /// Her question about something, and when she asked it.
     asked: Option<(Coming, u64)>,
+    screen: screen::Screen,
 }
 
 impl Heart {
@@ -124,6 +131,7 @@ impl Heart {
             last_said_ms: 0,
             last_chat_ms: 0,
             asked: None,
+            screen: screen::Screen::default(),
         }
     }
 
@@ -366,12 +374,23 @@ impl Heart {
             .map_or_else(String::new, |t| t.date().to_string())
     }
 
+    /// The hour on the user's clock.
+    pub fn hour(&self, ms: u64) -> i8 {
+        local(ms, &self.zone).map_or(12, |t| t.hour())
+    }
+
+    /// Her words for something the user asked for, such as an alarm. `None` if there are none for `key`.
+    pub fn words_for(&mut self, key: &str, now_ms: u64, event: &str) -> Option<String> {
+        self.line(key, now_ms, event, None)
+    }
+
     /// Something she says of her own accord, if there is a reason right now. Call it about twice a minute; `changed`
     /// tells whether to save.
     pub fn tick(&mut self, now: &Now) -> (Option<String>, bool) {
         if now.idle_ms >= NOBODY_MS {
             return (None, false);
         }
+        self.screen.see(now.doing, now.ms);
         // Whoever is in a full-screen game is here, but not to be greeted; that waits until they are out of it.
         if now.busy {
             return (None, false);
@@ -400,17 +419,28 @@ impl Heart {
         }
         let line = if new_day {
             self.greeting(now, away)
+        } else if away >= AWAY_MS && self.screen.in_game() {
+            // Not away but in a full-screen game, which she asks about in a moment.
+            None
         } else if away >= AWAY_MS {
             let hello = self.line("back", now.ms, "", now.name);
             join(hello, self.ask(now))
+        } else if now.ms.saturating_sub(self.last_said_ms) >= SCREEN_QUIET_MS
+            && now.ms.saturating_sub(self.last_chat_ms) >= TALKING_MS
+            && let Some(key) = self.screen.occasion(now.doing, now.ms)
+        {
+            self.line(key, now.ms, "", now.name)
         } else if now.ms.saturating_sub(self.last_said_ms) < QUIET_MS
             || now.ms.saturating_sub(self.last_chat_ms) < TALKING_MS
         {
             None
-        } else if let Some(question) = self.ask(now) {
+        } else if now.doing != Doing::Work
+            && now.doing != Doing::Video
+            && let Some(question) = self.ask(now)
+        {
             Some(question)
         } else {
-            let hour = local(now.ms, &self.zone).map_or(12, |t| t.hour());
+            let hour = self.hour(now.ms);
             if (1..5).contains(&hour) && self.saved.late_day != today {
                 self.saved.late_day = today;
                 self.line("late", now.ms, "", now.name)

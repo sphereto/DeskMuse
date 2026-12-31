@@ -10,6 +10,7 @@ Koharu lives on your Windows desktop. She talks and listens, keeps your reminder
 |---|---|
 | “what time is it?”, “what is 18 × 24?” | Tell you the time or do the sum |
 | “remind me to stretch in 20 minutes” | Remind you |
+| “wake me up at 7” | Knock on your screen until you're up (leave the PC on and awake) |
 | “timer 5 minutes tea”, “how long is left?” | Run a timer and say what's left |
 | “what's on my list?” | Read your list and reminders |
 | “open notepad” | Open the app |
@@ -28,6 +29,7 @@ Speaking to her needs a one-time [speech recognition download](docs/slices/m3b-p
 ## Privacy
 
 - The quick commands above are handled on your PC.
+- She notices whether a game, a video player or a work app is in front, from the program's file only, never its title or contents. That stays on your PC, and Settings turns it off.
 - Speech is turned into text on your PC.
 - Weather sends your city to Open-Meteo, only when you ask.
 - If you turn on an AI service, your chats go to that service.

@@ -227,3 +227,109 @@ fn what_she_knows_survives_a_restart_and_an_old_friend_is_not_a_stranger() {
     );
     assert!(!says(&mut old, start).unwrap().contains("I'm Koharu"));
 }
+
+#[test]
+fn programs_are_told_apart_by_their_file_alone() {
+    for (path, doing) in [
+        (
+            r"C:\Program Files (x86)\Steam\steamapps\common\Hades\Hades.exe",
+            Doing::Game,
+        ),
+        (r"C:\Riot Games\VALORANT\live\VALORANT.exe", Doing::Game),
+        (
+            r"C:\Riot Games\Riot Client\RiotClientServices.exe",
+            Doing::Other,
+        ),
+        (
+            r"D:\SteamLibrary\steamapps\common\wallpaper_engine\wallpaper64.exe",
+            Doing::Other,
+        ),
+        (
+            r"D:\SteamLibrary\steamapps\common\Blender\blender.exe",
+            Doing::Work,
+        ),
+        (r"C:\Program Files\VideoLAN\VLC\vlc.exe", Doing::Video),
+        (
+            r"C:\Program Files\Microsoft Office\root\Office16\WINWORD.EXE",
+            Doing::Work,
+        ),
+        (
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            Doing::Other,
+        ),
+        ("", Doing::Other),
+    ] {
+        assert_eq!(Doing::of(path), doing, "{path}");
+    }
+}
+
+/// Ticks twice a minute through these stretches, returning what she said and in which minute.
+fn day_of(h: &mut Heart, start: u64, stretches: &[(Doing, bool, u64)]) -> Vec<(u64, String)> {
+    let mut said = Vec::new();
+    let mut ms = start;
+    for (doing, busy, minutes) in stretches {
+        for _ in 0..minutes * 2 {
+            ms += MINUTE_MS / 2;
+            let (line, _) = h.tick(&Now {
+                doing: *doing,
+                busy: *busy,
+                ..now(ms)
+            });
+            said.extend(line.map(|l| ((ms - start) / MINUTE_MS, l)));
+        }
+    }
+    said
+}
+
+#[test]
+fn she_cheers_for_a_game_and_asks_after_a_long_one() {
+    let start = at(2027, 3, 1, 15, 0);
+    let mut h = heart(start);
+    says(&mut h, start);
+    // A look at the browser in the middle does not make it a new game.
+    let said = day_of(
+        &mut h,
+        start,
+        &[
+            (Doing::Other, false, 10),
+            (Doing::Game, false, 20),
+            (Doing::Other, false, 0),
+            (Doing::Game, false, 25),
+            (Doing::Other, false, 30),
+        ],
+    );
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert!(said[0].0 <= 11 && said[1].0 >= 55, "{said:?}");
+    // Full-screen from the first moment: nothing until it is over.
+    let mut h = heart(start);
+    says(&mut h, start);
+    let said = day_of(
+        &mut h,
+        start,
+        &[(Doing::Game, true, 60), (Doing::Other, false, 30)],
+    );
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert!(said[0].1.contains("fun"), "{said:?}");
+    // A short one is not worth a word afterwards.
+    let mut h = heart(start);
+    says(&mut h, start);
+    let short = [(Doing::Game, true, 10), (Doing::Other, false, 30)];
+    assert!(day_of(&mut h, start, &short).is_empty());
+}
+
+#[test]
+fn she_suggests_a_break_after_long_work_only() {
+    let start = at(2027, 3, 1, 9, 0);
+    let mut h = heart(start);
+    says(&mut h, start);
+    let said = day_of(&mut h, start, &[(Doing::Work, false, 230)]);
+    assert_eq!(said.len(), 2, "{said:?}");
+    let mut h = heart(start);
+    says(&mut h, start);
+    let paused = [
+        (Doing::Work, false, 60),
+        (Doing::Other, false, 15),
+        (Doing::Work, false, 60),
+    ];
+    assert!(day_of(&mut h, start, &paused).is_empty());
+}

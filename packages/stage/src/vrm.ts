@@ -217,6 +217,12 @@ export class VrmCharacter implements Character {
     return head ? head.getWorldPosition(target) : target.set(0, TARGET_HEIGHT_M * 0.9, 0);
   }
 
+  fistPosition(target: THREE.Vector3): THREE.Vector3 {
+    this.root.updateMatrixWorld(true);
+    const hand = this.vrm.humanoid.getNormalizedBoneNode("rightMiddleProximal") ?? this.vrm.humanoid.getNormalizedBoneNode("rightHand");
+    return hand ? hand.getWorldPosition(target) : this.headPosition(target);
+  }
+
   update(input: CharacterInput): void {
     const { humanoid, expressionManager } = this.vrm;
     // Head and neck share the turn; the model's own look-at handles the eyes.
@@ -295,6 +301,7 @@ export class VrmCharacter implements Character {
 
     if (input.dance) this.applyDance(input.dance);
     if (input.hold) this.applyHold(input.hold.weight, input.hold.gap);
+    if (input.knock) this.applyKnock(input.knock);
     if (this.mirror === -1) this.mirrorPose();
     // Every bone is set from the code pose first, so a clip that ends or fades leaves nothing behind.
     this.resetUnposed();
@@ -364,6 +371,23 @@ export class VrmCharacter implements Character {
       bend("UpperArm", -m * (0.55 + 0.4 * gap), -m * 1.12);
       bend("LowerArm", -m * (1.25 + 0.55 * gap), 0);
       bend("Hand", 0, 0);
+    }
+  }
+
+  /** Her right fist beside her face, as if against the glass. */
+  private applyKnock(weight: number): void {
+    const bend = (name: string, x: number, y: number, z: number): void => {
+      const bone = this.vrm.humanoid.getNormalizedBoneNode(name as VRMHumanBoneName);
+      if (!bone) return;
+      bone.rotation.x += (x - bone.rotation.x) * weight;
+      bone.rotation.y += (y - bone.rotation.y) * weight;
+      bone.rotation.z += (z - bone.rotation.z) * weight;
+    };
+    bend("rightUpperArm", 0, 0.75, 0.62);
+    bend("rightLowerArm", 0, 0.5, -2.45);
+    bend("rightHand", 0, 0, 0);
+    for (const finger of ["Index", "Middle", "Ring", "Little"]) {
+      for (const joint of ["Proximal", "Intermediate", "Distal"]) bend(`right${finger}${joint}`, 0, 0, 1.35);
     }
   }
 

@@ -16,6 +16,8 @@ export interface HerView {
   graphics: string;
   temperament: string;
   talksFirst: boolean;
+  bigReminders: boolean;
+  notices: boolean;
   ownCharacter: boolean;
   speech: "ready" | "missing" | "downloading" | "unavailable";
   startWithWindows: boolean | null;
@@ -108,6 +110,8 @@ function demoBridge(): PanelBridge {
     graphics: "auto",
     temperament: "sweet",
     talksFirst: true,
+    bigReminders: true,
+    notices: true,
     ownCharacter: true,
     speech: "missing",
     startWithWindows: false,

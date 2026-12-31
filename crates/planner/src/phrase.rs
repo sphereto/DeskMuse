@@ -11,6 +11,8 @@ pub enum Request {
         text: String,
         due_ms: u64,
         repeat: Repeat,
+        /// "Wake me up", "set an alarm".
+        alarm: bool,
     },
     Timer {
         text: String,
@@ -438,8 +440,22 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         "did it",
         "dismiss",
         "stop reminding me",
+        "im up",
+        "i am up",
+        "im awake",
+        "i am awake",
     ]) {
         return Some(Request::Done);
+    }
+    // "Five more minutes", as said from under a blanket.
+    let start = w.any(i, &["give me", "just"]).unwrap_or(i);
+    if let Some((n, next)) = count(&w, start)
+        && w.at(next) == "more"
+        && let Some(unit) = unit_ms(w.at(next + 1))
+        && w.any(next + 2, &["please"]).unwrap_or(next + 2) == w.low.len()
+    {
+        let minutes = u32::try_from(u64::from(n) * unit / 60_000).unwrap_or(u32::MAX);
+        return Some(Request::Snooze(minutes.max(1)));
     }
     if let Some(next) = w.starts(i, "snooze") {
         let minutes = duration(&w, w.any(next, &["for"]).unwrap_or(next))
@@ -588,6 +604,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         text,
         due_ms: time.due_ms,
         repeat: time.repeat,
+        alarm: alarm.is_some(),
     })
 }
 
@@ -614,6 +631,7 @@ mod tests {
                 text,
                 due_ms,
                 repeat,
+                ..
             }) => format!(
                 "{text} | {} | {repeat:?}",
                 when_text(due_ms, now(), &zone())
@@ -702,6 +720,15 @@ mod tests {
         assert_eq!(at("done!"), Some(Request::Done));
         assert_eq!(at("snooze"), Some(Request::Snooze(10)));
         assert_eq!(at("snooze for 1 hour"), Some(Request::Snooze(60)));
+        for (said, minutes) in [
+            ("five more minutes", 5),
+            ("just 10 more minutes please", 10),
+            ("give me 5 more minutes!", 5),
+            ("one more hour", 60),
+        ] {
+            assert_eq!(at(said), Some(Request::Snooze(minutes)), "{said}");
+        }
+        assert_eq!(at("I'm up!"), Some(Request::Done));
         assert_eq!(at("cancel that"), Some(Request::Undo));
     }
 

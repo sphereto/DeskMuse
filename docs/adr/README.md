@@ -55,3 +55,6 @@ supersede them with a new ADR.
 | 0037 | Opening apps from your own words | Accepted |
 | 0038 | Modular CI for a public repository | Accepted |
 | 0039 | Kinetic dialogue and floating UI | Accepted |
+| 0040 | Files with a known checksum may be downloaded through redirects | Accepted |
+| 0041 | She remembers what is ahead of you, and may speak first | Accepted |
+| 0042 | She fills the screen when something is due, and notices which app is in front | Accepted |

@@ -2,7 +2,7 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 use platform_win::speech::{Playback, synthesize};
@@ -17,8 +17,15 @@ struct Mouth {
     levels: Vec<u8>,
 }
 
+/// What to play next.
+struct Next {
+    /// A sound before the words.
+    sound: Option<Vec<u8>>,
+    text: String,
+}
+
 pub struct Voice {
-    lines: Sender<Option<String>>,
+    lines: Sender<Option<Next>>,
     muted: AtomicBool,
     /// Quiet while the microphone is open.
     held: AtomicBool,
@@ -30,7 +37,24 @@ impl Voice {
     /// Says a line, cutting off the one before. Nothing happens while muted.
     pub fn say(&self, text: &str) {
         if !self.muted.load(Ordering::SeqCst) && !self.held.load(Ordering::SeqCst) {
-            let _ = self.lines.send(Some(text.to_string()));
+            let _ = self.lines.send(Some(Next {
+                sound: None,
+                text: text.to_string(),
+            }));
+        }
+    }
+
+    /// Knocks, then says a line. While muted she says nothing, but an alarm still knocks: it was asked for.
+    pub fn knock(&self, sound: Vec<u8>, text: &str, alarm: bool) {
+        if self.held.load(Ordering::SeqCst) {
+            return;
+        }
+        let muted = self.muted.load(Ordering::SeqCst);
+        if alarm || !muted {
+            let _ = self.lines.send(Some(Next {
+                sound: Some(sound),
+                text: if muted { String::new() } else { text.into() },
+            }));
         }
     }
 
@@ -79,7 +103,7 @@ impl Voice {
 }
 
 pub fn spawn(app: AppHandle, muted: bool) -> Voice {
-    let (lines, inbox) = channel::<Option<String>>();
+    let (lines, inbox) = channel::<Option<Next>>();
     std::thread::spawn(move || {
         // Kept only so that the sound lasts until the next message.
         let mut playing: Option<Playback> = None;
@@ -95,7 +119,32 @@ pub fn spawn(app: AppHandle, muted: bool) -> Voice {
                     levels: Vec::new(),
                 };
                 let _ = app.emit("mouth", quiet);
-                let Some(text) = line.take() else { break };
+                let Some(Next { sound, text }) = line.take() else {
+                    break;
+                };
+                if let Some(sound) = sound {
+                    let frames = voice::mouth_levels(&sound).map_or(0, |levels| levels.len());
+                    match Playback::start(sound) {
+                        Ok(playback) => playing = Some(playback),
+                        Err(e) => eprintln!("warning: no knocking: {e}"),
+                    }
+                    if crate::logging() {
+                        eprintln!("[voice] knocking");
+                    }
+                    let length = Duration::from_millis(frames as u64 * u64::from(voice::FRAME_MS));
+                    match inbox.recv_timeout(length) {
+                        Ok(newer) => {
+                            line = newer;
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Timeout) => {}
+                        Err(RecvTimeoutError::Disconnected) => return,
+                    }
+                    drop(playing.take());
+                }
+                if text.is_empty() {
+                    break;
+                }
                 let made = synthesize(&text);
                 if let Ok(newer) = inbox.try_recv() {
                     line = newer;

@@ -93,6 +93,23 @@ pub fn chime() -> Vec<u8> {
     wav_from_samples(RATE, &samples)
 }
 
+/// Knuckles on glass: `times` knocks, `loud` from 0 to 1.
+pub fn knocks(times: u32, loud: f32) -> Vec<u8> {
+    const RATE: u32 = 16_000;
+    const EACH: u32 = RATE * 22 / 100;
+    let samples: Vec<i16> = (0..times * EACH)
+        .map(|i| {
+            let t = (i % EACH) as f32 / RATE as f32;
+            // A low thud and a short click on top, both gone long before the next one.
+            let thud = (t * 170.0 * std::f32::consts::TAU).sin() * (-t * 38.0).exp();
+            let click = (t * 950.0 * std::f32::consts::TAU).sin() * (-t * 120.0).exp() * 0.5;
+            let attack = (t * 1500.0).min(1.0);
+            ((thud + click) * attack * loud.clamp(0.0, 1.0) * 20_000.0) as i16
+        })
+        .collect();
+    wav_from_samples(RATE, &samples)
+}
+
 /// What the recogniser printed, as one chat message. It marks noises like `[BLANK_AUDIO]` or `(wind blowing)`;
 /// those are not words, so they are left out.
 pub fn clean_transcript(printed: &str, max_chars: usize) -> String {
@@ -139,6 +156,22 @@ mod tests {
         let levels = mouth_levels(&chime()).unwrap();
         assert!(levels.len() <= 4);
         assert!(levels.contains(&100));
+    }
+
+    #[test]
+    fn a_louder_knock_is_louder() {
+        let peak = |wav: &[u8]| {
+            wav[44..]
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|b| i16::from_le_bytes(*b).unsigned_abs())
+                .max()
+                .unwrap()
+        };
+        let (soft, loud) = (knocks(2, 0.3), knocks(2, 1.0));
+        assert_eq!(soft.len(), loud.len());
+        assert!(peak(&loud) > 3 * peak(&soft) && peak(&loud) < 32_000);
     }
 
     #[test]

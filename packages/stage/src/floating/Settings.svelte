@@ -63,6 +63,8 @@
       graphics: her.graphics,
       temperament: her.temperament,
       talksFirst: her.talksFirst,
+      bigReminders: her.bigReminders,
+      notices: her.notices,
     };
     // A key another program owns is refused, so show what is still in force.
     bridge.invoke("her_set", { choices }).catch(async (error) => {
@@ -159,6 +161,11 @@
         </div>
       </Row>
       <Row><label class="grow" for="talksfirst">Starts conversations</label><Switch id="talksfirst" bind:checked={her.talksFirst} onchange={apply} /></Row>
+      <Row><label class="grow" for="bigreminders">Fill the screen when something is due</label><Switch id="bigreminders" bind:checked={her.bigReminders} onchange={apply} /></Row>
+      <Row>
+        <label class="grow" for="notices">Notice what I’m doing<br /><span class="muted">Only which app is in front, never what is in it. Stays on this PC.</span></label>
+        <Switch id="notices" bind:checked={her.notices} onchange={apply} />
+      </Row>
       <Row><label class="grow" for="gravity">Fall to the taskbar when let go</label><Switch id="gravity" bind:checked={her.gravity} onchange={apply} /></Row>
       <Row><label class="grow" for="ontop">Always on top</label><Switch id="ontop" bind:checked={her.alwaysOnTop} onchange={apply} /></Row>
       <Row><label class="grow" for="mute">Mute voice</label><Switch id="mute" bind:checked={her.voiceMuted} onchange={apply} /></Row>

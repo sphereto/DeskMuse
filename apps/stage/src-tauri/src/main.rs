@@ -330,6 +330,8 @@ struct HerView {
     graphics: &'static str,
     temperament: &'static str,
     talks_first: bool,
+    big_reminders: bool,
+    notices: bool,
     /// She wears a model the user gave her.
     own_character: bool,
     /// See [`speech_setup::state`].
@@ -358,6 +360,8 @@ struct HerChoices {
     graphics: Option<String>,
     temperament: Option<String>,
     talks_first: Option<bool>,
+    big_reminders: Option<bool>,
+    notices: Option<bool>,
 }
 
 /// A full-screen app is in front.
@@ -394,6 +398,8 @@ struct MuteItem(CheckMenuItem<tauri::Wry>);
 /// Applies the choice to the voice and the tray tick. Saving it is the caller's job.
 fn apply_mute(app: &AppHandle, muted: bool) {
     app.state::<voice::Voice>().set_muted(muted);
+    // She holds up a sign.
+    let _ = app.emit_to(STAGE, "muted", muted);
     if let Some(item) = app.try_state::<MuteItem>() {
         let _ = item.0.set_checked(muted);
     }
@@ -419,6 +425,8 @@ fn her_get(app: AppHandle) -> HerView {
         graphics: settings.graphics(),
         temperament: engine::temperament(&settings),
         talks_first: settings.talks_first,
+        big_reminders: settings.big_reminders,
+        notices: settings.notices,
         own_character: character::is_own(&app),
         speech: speech_setup::state(&app),
         always_on_top: settings.always_on_top,
@@ -457,6 +465,8 @@ fn her_set(
     settings.temperament = choices.temperament.unwrap_or(settings.temperament);
     settings.temperament = engine::temperament(&settings).into();
     settings.talks_first = choices.talks_first.unwrap_or(settings.talks_first);
+    settings.big_reminders = choices.big_reminders.unwrap_or(settings.big_reminders);
+    settings.notices = choices.notices.unwrap_or(settings.notices);
     // Before saving, so a key another program owns is never saved.
     if settings.talk_key() != old_key {
         talk_key::change(&app, old_key, settings.talk_key())?;
@@ -493,6 +503,12 @@ fn her_set(
 #[tauri::command]
 fn plans_get(engine: State<'_, engine::EngineHandle>) -> Result<plans::PlansView, String> {
     engine.plans(plans::PlanOp::View)
+}
+
+/// The buttons beside her when something is due. `snooze` is in minutes; without it, it is done.
+#[tauri::command]
+fn due_answer(snooze: Option<u32>, engine: State<'_, engine::EngineHandle>) -> Result<(), String> {
+    engine.answer_due(snooze)
 }
 
 #[tauri::command]
@@ -1000,6 +1016,7 @@ fn main() {
             autostart_set,
             plans_get,
             plans_edit,
+            due_answer,
             clips::list_animations,
             clips::read_animation,
             clips::clip_failed,

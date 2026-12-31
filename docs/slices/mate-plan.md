@@ -47,8 +47,11 @@ Dancing to music, your own character, graphics choices and a one-click speech do
 `m7-mate-features.md`. **Left:** a try on Windows, an installer.
 
 ## M8. She knows you
-What is coming up in your life, greetings, personalities and a face that follows her words are built. Diary, daydreams and
-the assistant half are next; see `m8-heart.md`.
+What is coming up in your life, greetings, personalities and a face that follows her words are built; see `m8-heart.md`.
+
+## M9. She shares your screen
+Filling the screen when something is due, alarms, noticing games, videos and long work, and falling asleep at night are
+built. **Next:** the assistant half, see `m9-screen-life.md`.
 
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several

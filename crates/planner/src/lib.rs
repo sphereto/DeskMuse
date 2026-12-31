@@ -23,6 +23,9 @@ pub const MAX_ITEMS: usize = 200;
 /// How long until she says a ringing reminder again, and how many times she says it in all.
 pub const NAG_MS: u64 = 5 * 60_000;
 pub const NAG_TIMES: u32 = 3;
+/// An alarm has to get someone out of bed.
+pub const ALARM_NAG_MS: u64 = 60_000;
+pub const ALARM_TIMES: u32 = 10;
 const VERSION: u32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +33,8 @@ const VERSION: u32 = 1;
 pub enum Kind {
     Reminder,
     Timer,
+    /// "Wake me up at 7".
+    Alarm,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -61,9 +66,13 @@ impl Reminder {
 
     /// When she next has something to say about it, if ever.
     fn next_ring_ms(&self) -> Option<u64> {
+        let (every, times) = match self.kind {
+            Kind::Alarm => (ALARM_NAG_MS, ALARM_TIMES),
+            Kind::Reminder | Kind::Timer => (NAG_MS, NAG_TIMES),
+        };
         match self.rung {
             0 => Some(self.at_ms()),
-            n if n < NAG_TIMES => Some(self.rung_ms.saturating_add(NAG_MS)),
+            n if n < times => Some(self.rung_ms.saturating_add(every)),
             _ => None,
         }
     }
@@ -345,5 +354,14 @@ mod tests {
         assert!(p.todos[0].done);
         assert!(p.remove(id));
         assert!(!p.remove(id));
+    }
+
+    #[test]
+    fn an_alarm_calls_every_minute_and_gives_up_in_the_end() {
+        let mut p = Planner::new();
+        p.add(Kind::Alarm, "Alarm", MIN, Repeat::Once).unwrap();
+        let calls = (1..60).filter(|m| !p.ring(m * MIN).is_empty()).count();
+        assert_eq!(calls, ALARM_TIMES as usize);
+        assert!(Planner::from_json(&p.to_json()).is_some());
     }
 }

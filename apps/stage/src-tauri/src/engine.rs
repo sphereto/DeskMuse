@@ -8,11 +8,11 @@
 use crate::plans::{self, PlanOp, PlansView};
 use brain::life::{self, Loaded};
 use brain::{ActivitiesProfile, BodyView, Brain, Event, Floor, Perch};
-use heart::{Heart, Lines};
+use heart::{Doing, Heart, Lines};
 use memory::Memory;
 use memory::vault::KeyKeeper;
-use planner::TimeZone;
 use planner::loose::{INSTRUCTIONS, Reading, needs_help, read_answer};
+use planner::{Kind, TimeZone};
 use provider::ai::{Ai, Begin};
 use provider::budget::{Budget, BudgetConfig, Status};
 use provider::http::HttpProvider;
@@ -53,6 +53,39 @@ pub enum BodyEvent {
     PointerNear { near: bool },
 }
 
+/// Her words for something that is due, and how hard she knocks.
+struct Call {
+    line: String,
+    times: u32,
+    alarm: bool,
+}
+
+/// What the Stage shows when something is due. `None` in its place means it has been dealt with.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DueView {
+    kind: Kind,
+    title: String,
+    more: usize,
+    times: u32,
+}
+
+/// What the Stage is told about the user, so that she can fit in.
+#[derive(Debug, Serialize, Clone, Copy, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct Presence {
+    doing: Doing,
+    /// It is the middle of the night.
+    late: bool,
+    /// Nobody has touched the PC for a little while.
+    away: bool,
+}
+
+/// From when she fills the screen until she speaks: she has to vanish and come up first.
+const ENTRANCE: Duration = Duration::from_millis(1100);
+/// Without input for this long, late at night, she may nod off.
+const DOZE_AFTER_MS: u64 = 2 * 60_000;
+
 /// What the rest of the app can ask the engine to do.
 enum Command {
     Body(BodyEvent),
@@ -70,6 +103,12 @@ enum Command {
     Say {
         line: String,
     },
+    /// The user answered what is due: ticked off, or put off for some minutes.
+    Due {
+        snooze: Option<u32>,
+    },
+    /// She has filled the screen and now says what is due.
+    Call(Call),
     /// The AI worker finished a question (successfully or not).
     ChatReply {
         user: String,
@@ -130,6 +169,12 @@ impl EngineHandle {
     pub fn say(&self, line: String) -> Result<(), String> {
         self.commands
             .send(Command::Say { line })
+            .map_err(|_| "the engine has stopped".to_string())
+    }
+
+    pub fn answer_due(&self, snooze: Option<u32>) -> Result<(), String> {
+        self.commands
+            .send(Command::Due { snooze })
             .map_err(|_| "the engine has stopped".to_string())
     }
 
@@ -262,6 +307,8 @@ pub fn spawn(app: AppHandle) -> Result<EngineHandle, String> {
         plans,
         memory,
         heart: None,
+        big_reminders: true,
+        notices: true,
         settings_file: settings_file.clone(),
     };
     app.manage(SettingsFile(settings_file));
@@ -430,6 +477,9 @@ struct Services {
     plans: plans::Plans,
     /// `None` while her memory is locked: she cannot tell whether she knows the user.
     heart: Option<Heart>,
+    /// The settings of those names.
+    big_reminders: bool,
+    notices: bool,
     settings_file: Option<PathBuf>,
 }
 
@@ -469,6 +519,8 @@ impl Services {
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
+        self.big_reminders = settings.big_reminders;
+        self.notices = settings.notices;
         if let Some(heart) = &mut self.heart {
             let temperament = temperament(&settings);
             heart.set_character(temperament, settings.talks_first);
@@ -836,13 +888,24 @@ struct Said {
 
 /// Sends an event to the Stage, and her words (if any) to the chat window.
 fn announce(app: &AppHandle, event: Event) -> Result<(), tauri::Error> {
+    announce_with(app, event, None)
+}
+
+fn announce_with(app: &AppHandle, event: Event, call: Option<&Call>) -> Result<(), tauri::Error> {
     if let Some(say) = &event.say {
         // Not over a full-screen app (a game, a presentation), unless you just asked her aloud.
         let fullscreen = is_fullscreen(app);
         if let Some(voice) = app.try_state::<crate::voice::Voice>() {
             let asked = voice.take_answer();
-            if asked || !fullscreen {
-                voice.say(&say.text);
+            match call {
+                Some(call) if call.alarm || !fullscreen => {
+                    // Softly at first.
+                    let loud = (0.25 + 0.25 * call.times as f32).min(1.0);
+                    let knocks = if call.times < 3 { 2 } else { 4 };
+                    voice.knock(::voice::knocks(knocks, loud), &say.text, call.alarm);
+                }
+                None if asked || !fullscreen => voice.say(&say.text),
+                _ => {}
             }
         }
         let _ = app.emit(
@@ -870,6 +933,12 @@ fn run(
     let mut own_words: Option<String> = None;
     services.apply_character(brain);
     let mut next_heart = Instant::now() + HEART_EVERY / 4;
+    // Something due is showing on the Stage; something due came up while it could not show.
+    let mut due_shown = false;
+    let mut due_waits = false;
+    let mut doing = Doing::default();
+    let mut front_seen = false;
+    let mut presence = Presence::default();
     services.memory.set_enabled(services.remember_setting());
     services.memory.sweep(unix_ms());
     after_memory_change(brain, &services.memory, unix_ms());
@@ -891,7 +960,14 @@ fn run(
         let until_heart = next_heart.saturating_duration_since(Instant::now());
         let mut wait = Duration::from_millis(wait).min(until_save).min(until_heart);
         if let Some(until_due) = services.plans.until_next(unix_ms()) {
-            wait = wait.min(until_due);
+            // While she is still arriving, what is due waits for her.
+            wait = wait.min(until_due.max(Duration::from_millis(200)));
+        }
+        if due_shown && !services.plans.is_ringing() {
+            wait = Duration::ZERO;
+        }
+        if due_waits {
+            wait = wait.min(Duration::from_secs(1));
         }
         let command = match inbox.recv_timeout(wait) {
             Ok(command) => Some(command),
@@ -918,15 +994,71 @@ fn run(
             let _ = announce(app, event);
         }
 
-        // Reminders that have come due.
-        if let Some(line) = services.plans.ring(&services.memory, unix_ms()) {
-            let event = brain.announce(now_ms(), &line);
+        // Reminders that have come due, or that came due during a full-screen app that is now closed. Not before she
+        // has arrived.
+        if due_shown && !services.plans.is_ringing() {
+            due_shown = false;
+            let _ = app.emit_to(crate::STAGE, "due", None::<DueView>);
+        }
+        due_waits &= services.plans.is_ringing();
+        let covered = is_fullscreen(app);
+        let due = if !crate::startup::is_finished(app) {
+            None
+        } else if let Some(due) = services.plans.ring(&services.memory, unix_ms()) {
+            due_waits = covered;
+            Some(due)
+        } else if due_waits && !covered {
+            due_waits = false;
+            services.plans.ringing(unix_ms())
+        } else {
+            None
+        };
+        if let Some(due) = due {
             if crate::logging() {
-                eprintln!("[engine] due: {line}");
+                eprintln!("[engine] due: {}", due.line);
             }
-            let _ = announce(app, event);
+            let big =
+                services.big_reminders && !covered && app.state::<crate::StageControl>().is_open();
+            let alarm = due.kind == Kind::Alarm;
+            let key = if alarm {
+                format!("due.alarm.{}", due.times.clamp(1, 3))
+            } else {
+                "due.call".into()
+            };
+            let hers = services
+                .heart
+                .as_mut()
+                .and_then(|heart| heart.words_for(&key, unix_ms(), ""));
+            let call = Call {
+                line: match hers {
+                    Some(hers) => format!("{hers} {}", due.line),
+                    None => due.line,
+                },
+                times: due.times,
+                alarm,
+            };
             let _ = app.emit("plans-changed", ());
-            let _ = app.emit("plans-due", ());
+            if big {
+                due_shown = true;
+                let view = DueView {
+                    kind: due.kind,
+                    title: due.title,
+                    more: due.more,
+                    times: due.times,
+                };
+                let _ = app.emit_to(crate::STAGE, "due", Some(view));
+                let handle = app.clone();
+                thread::spawn(move || {
+                    thread::sleep(ENTRANCE);
+                    let _ = handle
+                        .state::<EngineHandle>()
+                        .commands
+                        .send(Command::Call(call));
+                });
+            } else {
+                let _ = announce_with(app, brain.announce(now_ms(), &call.line), Some(&call));
+                let _ = app.emit("plans-due", ());
+            }
         }
 
         // Something of her own to say: a greeting, or how something went. Not before she has arrived.
@@ -939,14 +1071,27 @@ fn run(
                     HEART_EVERY / 15
                 };
             let facts = services.memory.user_facts(unix_ms());
+            let idle_ms = platform_win::idle::input_idle_ms();
+            if !services.notices {
+                doing = Doing::Other;
+            } else if let Some(path) = platform_win::front::front_program() {
+                if !front_seen && crate::logging() {
+                    eprintln!("[engine] sees which program is in front");
+                }
+                front_seen = true;
+                doing = Doing::of(&path);
+            }
+            let notices = services.notices;
             if arrived && let Some(heart) = &mut services.heart {
                 let (line, changed) = heart.tick(&heart::Now {
                     ms: unix_ms(),
-                    idle_ms: platform_win::idle::input_idle_ms(),
+                    idle_ms,
                     busy: is_fullscreen(app),
+                    doing,
                     name: facts.get("name").map(String::as_str),
                     birthday: facts.get("birthday").map(String::as_str),
                 });
+                let late = notices && (0..5).contains(&heart.hour(unix_ms()));
                 if changed {
                     services.save_heart();
                 }
@@ -955,6 +1100,18 @@ fn run(
                         eprintln!("[engine] of her own accord: {line}");
                     }
                     let _ = announce(app, brain.announce(now_ms(), &line));
+                }
+                let seen = Presence {
+                    doing,
+                    late,
+                    away: idle_ms >= DOZE_AFTER_MS,
+                };
+                if seen != presence {
+                    presence = seen;
+                    if crate::logging() {
+                        eprintln!("[engine] around her: {seen:?}");
+                    }
+                    let _ = app.emit_to(crate::STAGE, "presence", seen);
                 }
             }
         }
@@ -1101,6 +1258,34 @@ fn run(
             }
             let event = brain.announce(now_ms(), &line);
             let _ = announce(app, event);
+        } else if let Some(Command::Call(call)) = command {
+            // Answered in the meantime, there is nothing left to say.
+            if services.plans.is_ringing() {
+                let _ = announce_with(app, brain.announce(now_ms(), &call.line), Some(&call));
+            }
+        } else if let Some(Command::Due { snooze }) = command {
+            let alarm = services
+                .plans
+                .ringing(unix_ms())
+                .is_some_and(|due| due.kind == Kind::Alarm);
+            if services.plans.answer(&services.memory, snooze, unix_ms()) {
+                let key = match snooze {
+                    Some(_) => "due.snooze",
+                    None if alarm => "due.up",
+                    None => "due.done",
+                };
+                let minutes = format!("{} more minutes", snooze.unwrap_or_default());
+                let line = services
+                    .heart
+                    .as_mut()
+                    .and_then(|heart| heart.words_for(key, unix_ms(), &minutes));
+                if crate::logging() {
+                    eprintln!("[engine] due answered: {snooze:?}");
+                }
+                let line = line.unwrap_or_else(|| "Okay.".into());
+                let _ = announce(app, brain.announce(now_ms(), &line));
+                let _ = app.emit("plans-changed", ());
+            }
         } else if let Some(Command::ChatReply { user, result }) = command {
             let now = now_ms();
             let mut text = None;

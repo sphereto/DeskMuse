@@ -3,6 +3,7 @@
 //! `COMPANION_SCRIPT` names a text file, one step per line:
 //! `say <text>` acts as if typed, `echo <text>` speaks the text with the Windows voice and feeds the sound to
 //! speech recognition, `wait <seconds>` pauses, `getspeech` presses the settings panel's speech download button,
+//! `answer [minutes]` presses "Done" (or "more minutes") for what is due,
 //! `drop <file>` acts as if the file was dropped on her.
 
 use std::time::Duration;
@@ -42,6 +43,12 @@ fn step(app: &AppHandle, line: &str) {
                 }
                 Err(e) => eprintln!("[selftest] could not hear {rest:?}: {e}"),
             }
+        }
+        "answer" => {
+            let snooze = rest.parse().ok();
+            let _ = app
+                .state::<crate::engine::EngineHandle>()
+                .answer_due(snooze);
         }
         "drop" => crate::dropped(app, vec![rest.into()]),
         "getspeech" => match crate::speech_setup::install(app) {

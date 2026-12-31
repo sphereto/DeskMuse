@@ -2,7 +2,9 @@
 // (development and tests). The rest of the code only talks to this interface.
 
 import { CLIP_SLOTS, type ClipSlot } from "./clips";
+import type { Presence } from "./around";
 import type { MusicState } from "./dance";
+import type { Due } from "./loom";
 import type { Shape } from "./hitmap";
 import type { SqueezeDone, SqueezeOffer } from "./squeeze";
 import type { BodyEvent, BodyView, Directive, EngineEvent, Floor, Perch } from "./locomotion";
@@ -77,6 +79,14 @@ export interface Host {
   onMouth(callback: (frameMs: number, levels: number[]) => void): void;
   /** Words for her bubble that she does not say aloud, like "Listening…". A duration of 0 removes the bubble. */
   onCaption(callback: (text: string, durationMs: number) => void): void;
+  /** Something is due, or (null) has been dealt with. */
+  onDue(callback: (due: Due | null) => void): void;
+  /** The user's answer: null for done, or how many minutes to put it off. */
+  answerDue(snooze: number | null): void;
+  /** What the user is doing changed. */
+  onPresence(callback: (presence: Presence) => void): void;
+  /** Her voice was turned off or on. */
+  onMuted(callback: (muted: boolean) => void): void;
   /** Opens the chat window (she was double-clicked). */
   openChat(): void;
   onDragOver(callback: (over: boolean) => void): void;
@@ -184,6 +194,18 @@ async function createTauriHost(): Promise<Host> {
     onSize(callback) {
       void listen<number>("size", (event) => callback(event.payload));
     },
+    onDue(callback) {
+      void listen<Due | null>("due", (event) => callback(event.payload));
+    },
+    answerDue(snooze) {
+      void invoke("due_answer", { snooze });
+    },
+    onPresence(callback) {
+      void listen<Presence>("presence", (event) => callback(event.payload));
+    },
+    onMuted(callback) {
+      void listen<boolean>("muted", (event) => callback(event.payload));
+    },
     openChat() {
       void invoke("open_chat");
     },
@@ -217,6 +239,7 @@ const demoPerch: Perch = { id: 1, left: 300, right: 900, y: 300, visible: [[300,
 
 function createBrowserHost(): Host {
   const params = new URLSearchParams(window.location.search);
+  let tellDue: (due: Due | null) => void = () => {};
   return {
     kind: "browser",
     onCursor(callback) {
@@ -228,6 +251,27 @@ function createBrowserHost(): Host {
     onSize() {},
     onMouth() {},
     onCaption() {},
+    // `?due=tea&kind=timer&times=1` has something come due after three seconds.
+    onDue(callback) {
+      tellDue = callback;
+      const title = params.get("due");
+      if (title === null) return;
+      const kind = (params.get("kind") ?? "timer") as Due["kind"];
+      const times = Number(params.get("times") ?? 1);
+      window.setTimeout(() => callback({ kind, title, more: Number(params.get("more") ?? 0), times }), 3000);
+    },
+    answerDue(snooze) {
+      console.log(`due answered: ${snooze}`);
+      tellDue(null);
+    },
+    // `?doing=video` or `?late=1` (add `&away=1` to see her asleep).
+    onPresence(callback) {
+      const doing = (params.get("doing") ?? "other") as Presence["doing"];
+      callback({ doing, late: params.get("late") === "1", away: params.get("away") === "1" });
+    },
+    onMuted(callback) {
+      if (params.get("muted") === "1") window.setTimeout(() => callback(true), 3000);
+    },
     openChat() {
       console.log("open chat");
     },
@@ -310,6 +354,7 @@ function createBrowserHost(): Host {
     onEngineEvent(callback) {
       // `?demo=say` has her speak a line a moment after the page opens (a long one, so it can be looked at).
       if (params.get("demo") === "say") {
+        const wait = params.has("due") ? 4100 : 600;
         window.setTimeout(() => {
           callback({
             // Older than the starting directive, so the body ignores it and only the words are used.
@@ -318,7 +363,7 @@ function createBrowserHost(): Host {
             directive: { type: "stand", x: 0 },
             say: { text: params.get("text") ?? "Welcome back! I missed you.", durationMs: 600_000 },
           });
-        }, 600);
+        }, wait);
       }
     },
     bodyEvent() {},

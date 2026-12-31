@@ -36,6 +36,8 @@ export interface CharacterInput {
   dance?: DanceLimbs;
   /** Holding a picture between her hands: how much this takes over her arms, and how close they are. */
   hold?: { weight: number; gap: number };
+  /** Her right fist held up to the glass, 0 to 1. */
+  knock?: number;
   /** Animation clips to lay over the pose made in code. */
   clips: ClipLayer[];
 }
@@ -65,6 +67,8 @@ export interface Character {
   readonly seatOffsetM: number;
   /** World position of the head, used as the gaze origin. */
   headPosition(target: THREE.Vector3): THREE.Vector3;
+  /** World position of her right fist. */
+  fistPosition(target: THREE.Vector3): THREE.Vector3;
   update(input: CharacterInput): void;
   /** Adds a .vrma file to a slot and returns its number there, from 0. Throws if it cannot be used. */
   addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<number>;

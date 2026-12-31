@@ -107,6 +107,10 @@ export class PlaceholderCharacter implements Character {
     return this.head.localToWorld(target.set(0, 0.12, 0));
   }
 
+  fistPosition(target: THREE.Vector3): THREE.Vector3 {
+    return this.head.localToWorld(target.set(-0.25, 0, 0));
+  }
+
   update(input: CharacterInput): void {
     // Head takes most of the turn; the pupils take a little extra so the eyes lead the head.
     this.head.rotation.set(input.gaze.pitch * 0.6, input.gaze.yaw * 0.6, 0);

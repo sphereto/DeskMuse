@@ -3,7 +3,9 @@
 
 use memory::Memory;
 use planner::phrase::{self, Request};
-use planner::{Kind, Planner, Repeat, TimeZone, Todo, clock_text, duration_text, when_text};
+use planner::{
+    Kind, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, duration_text, when_text,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -63,6 +65,18 @@ pub struct PlansView {
     problem: Option<String>,
 }
 
+/// Something has come due.
+pub struct Due {
+    pub kind: Kind,
+    /// What it is for, e.g. "tea". Empty for a timer or an alarm without a name.
+    pub title: String,
+    pub more: usize,
+    /// How many times it has been said, this time included.
+    pub times: u32,
+    /// The plain words for it.
+    pub line: String,
+}
+
 pub struct Plans {
     planner: Planner,
     /// The last thing added from the chat, for "cancel that".
@@ -107,16 +121,63 @@ impl Plans {
             .map(|at| Duration::from_millis(at.saturating_sub(now_ms)))
     }
 
-    /// The line to say if anything has come due.
-    pub fn ring(&mut self, memory: &Memory, now_ms: u64) -> Option<String> {
+    pub fn is_ringing(&self) -> bool {
+        self.planner.reminders.iter().any(|r| r.is_ringing())
+    }
+
+    /// Whatever has come due. Each call counts as having said it.
+    pub fn ring(&mut self, memory: &Memory, now_ms: u64) -> Option<Due> {
         let due = self.planner.ring(now_ms);
-        let first = due.first()?;
-        self.save(memory);
+        self.save_if(memory, !due.is_empty());
+        Self::describe(&due, now_ms)
+    }
+
+    /// What is still ringing, to show it again without counting it.
+    pub fn ringing(&self, now_ms: u64) -> Option<Due> {
+        let still: Vec<Reminder> = self
+            .planner
+            .reminders
+            .iter()
+            .filter(|r| r.is_ringing())
+            .cloned()
+            .collect();
+        Self::describe(&still, now_ms)
+    }
+
+    /// Ticks off everything that is ringing, or puts it off. False if nothing was.
+    pub fn answer(&mut self, memory: &Memory, snooze: Option<u32>, now_ms: u64) -> bool {
+        let ringing: Vec<u64> = self
+            .planner
+            .reminders
+            .iter()
+            .filter(|r| r.is_ringing())
+            .map(|r| r.id)
+            .collect();
+        for id in &ringing {
+            match snooze {
+                Some(minutes) => self.planner.snooze(*id, now_ms, minutes),
+                None => self.planner.done(*id, now_ms, &TimeZone::system()),
+            };
+        }
+        self.save_if(memory, !ringing.is_empty());
+        !ringing.is_empty()
+    }
+
+    fn save_if(&self, memory: &Memory, changed: bool) {
+        if changed {
+            self.save(memory);
+        }
+    }
+
+    fn describe(due: &[Reminder], now_ms: u64) -> Option<Due> {
+        // An alarm goes before a reminder that happens to fall on the same minute.
+        let first = due.iter().find(|r| r.kind == Kind::Alarm).or(due.first())?;
         // More than a minute late means she was not running at the time.
         let late = now_ms.saturating_sub(first.at_ms()) > 60_000 && first.rung == 1;
         let mut line = match first.kind {
             Kind::Timer => format!("Time\u{2019}s up: {}!", first.text),
             Kind::Reminder => format!("Reminder: {}!", first.text),
+            Kind::Alarm => format!("It\u{2019}s {}!", clock_text(now_ms, &TimeZone::system())),
         };
         if late {
             line.push_str(&format!(
@@ -127,37 +188,39 @@ impl Plans {
         if due.len() > 1 {
             line.push_str(&format!(" And {} more.", due.len() - 1));
         }
-        Some(line)
+        let unnamed = matches!(first.text.as_str(), "Timer" | "Alarm");
+        Some(Due {
+            kind: first.kind,
+            title: if unnamed {
+                String::new()
+            } else {
+                first.text.clone()
+            },
+            more: due.len() - 1,
+            times: first.rung,
+            line,
+        })
     }
 
     /// Carries out a request typed in the chat, returning her answer. `None` means it was ordinary talk.
     pub fn chat(&mut self, memory: &Memory, text: &str, now_ms: u64) -> Option<String> {
-        let ringing: Vec<u64> = self
-            .planner
-            .reminders
-            .iter()
-            .filter(|r| r.is_ringing())
-            .map(|r| r.id)
-            .collect();
         let reply = match phrase::parse(text, now_ms, &TimeZone::system())? {
             // Without anything ringing these are just words.
-            Request::Done | Request::Snooze(_) if ringing.is_empty() => return None,
+            Request::Done | Request::Snooze(_) if !self.is_ringing() => return None,
             Request::Done => {
-                for id in ringing {
-                    self.planner.done(id, now_ms, &TimeZone::system());
-                }
+                self.answer(memory, None, now_ms);
                 "Good. Ticked off.".to_string()
             }
             Request::Snooze(minutes) => {
-                for id in ringing {
-                    self.planner.snooze(id, now_ms, minutes);
-                }
-                format!("Okay, I\u{2019}ll say it again in {minutes} minutes.")
+                self.answer(memory, Some(minutes), now_ms);
+                let plural = if minutes == 1 { "" } else { "s" };
+                format!("Okay, I\u{2019}ll say it again in {minutes} minute{plural}.")
             }
             Request::Remind {
                 text,
                 due_ms,
                 repeat,
+                alarm,
             } => {
                 let when = match repeat {
                     Repeat::Once => when_text(due_ms, now_ms, &TimeZone::system()),
@@ -175,10 +238,17 @@ impl Plans {
                         )
                     }
                 };
-                match self.planner.add(Kind::Reminder, &text, due_ms, repeat) {
+                let kind = if alarm { Kind::Alarm } else { Kind::Reminder };
+                match self.planner.add(kind, &text, due_ms, repeat) {
                     Ok(id) => {
                         self.last_added = Some(id);
-                        format!("Okay: \u{201c}{text}\u{201d}, {when}.")
+                        if alarm {
+                            format!(
+                                "I\u{2019}ll wake you {when}. Leave the PC on and awake for me, okay?"
+                            )
+                        } else {
+                            format!("Okay: \u{201c}{text}\u{201d}, {when}.")
+                        }
                     }
                     Err(why) => format!("I couldn\u{2019}t: {why}."),
                 }

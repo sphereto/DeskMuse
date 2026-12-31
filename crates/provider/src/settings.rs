@@ -50,6 +50,10 @@ pub struct Settings {
     pub temperament: String,
     /// She greets the user and asks how things went.
     pub talks_first: bool,
+    /// She fills the screen when something is due.
+    pub big_reminders: bool,
+    /// She sees which app is in front (a game, a video, work), and gets sleepy at night.
+    pub notices: bool,
 }
 
 /// The graphics choices, the default first. "auto" is "medium", drawn less often while on battery.
@@ -83,6 +87,8 @@ impl Default for Settings {
             graphics: GRAPHICS[0].into(),
             temperament: "sweet".into(),
             talks_first: true,
+            big_reminders: true,
+            notices: true,
         }
     }
 }
@@ -167,6 +173,8 @@ impl Settings {
         self.graphics = stored.graphics.clone();
         self.temperament = stored.temperament.clone();
         self.talks_first = stored.talks_first;
+        self.big_reminders = stored.big_reminders;
+        self.notices = stored.notices;
     }
 
     /// Checks the whole combination as if it were being started, returning the reason it would not work.
@@ -343,6 +351,8 @@ mod tests {
             graphics: "high".into(),
             temperament: "cool".into(),
             talks_first: false,
+            big_reminders: false,
+            notices: false,
             ..Settings::default()
         };
         let mut from_form = anthropic();

@@ -67,6 +67,13 @@ def press_talk_key():
         press(key, 0, 2, 0)  # 2 = key up
 
 
+def touch_mouse():
+    """She only speaks to someone who is there, and Windows knows that from the mouse and the keys."""
+    if WINDOWS:
+        for step in (3, -3):
+            ctypes.windll.user32.mouse_event(1, step, step, 0, 0)  # 1 = moved
+
+
 def screenshot(path):
     try:
         from PIL import ImageGrab
@@ -123,6 +130,11 @@ def main():
         "wait 3",
         "say open notepad",
         "wait 5",
+        # She fills the screen until it is ticked off.
+        "say set a 5 second timer for tea",
+        "wait 16",
+        "answer",
+        "wait 6",
     ]
     steps += [f"drop {broken}", "wait 5", f"drop {MODEL}", "wait 20", f"drop {clip}", "wait 5"]
     if args.speech:
@@ -148,15 +160,19 @@ def main():
     with open(log_path, "wb") as log:
         app = subprocess.Popen([args.exe], env=env, stdout=log, stderr=subprocess.STDOUT)
         try:
+            touch_mouse()
             time.sleep(5)
             screenshot(out / "0-intro.png")
+            touch_mouse()
             time.sleep(9)
             screenshot(out / "1-started.png")
             if WINDOWS and not had_notepad:
                 notepad_opened = wait_for(app, notepad_is_running, 90)
-            else:
-                time.sleep(23)
             screenshot(out / "2-after-commands.png")
+            touch_mouse()
+            if wait_for(app, lambda: logged("something is due: timer"), 90):
+                time.sleep(4)
+                screenshot(out / "2b-something-is-due.png")
             if WINDOWS:
                 if notepad_opened:
                     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
@@ -191,6 +207,11 @@ def main():
     checks += [
         ("she introduced herself", "of her own accord: [happy] Hi! I'm Koharu" in text),
         ("she took note of an exam", "cheering for you" in low or "remember your math exam" in low),
+        ("she filled the screen for a timer", "[renderer] something is due: timer" in text),
+        ("she knocked", "[voice] knocking" in text),
+        ("she went back once it was answered",
+         "[engine] due answered" in text and "[renderer] back in her place" in text),
+        ("she can see which program is in front", "[engine] sees which program is in front" in text),
         ("a broken character file was refused", "isn\u2019t a working vrm file" in low),
         ("another character was put on", text.count("[renderer] character: ") >= 2),
         ("a dropped animation was learned", "[renderer] clip loaded: dance.test" in text),

@@ -14,11 +14,7 @@ Status: M8a built. Checked by tests and in the real app on Linux. Not run on Win
 
 ## Next
 
-- **M8b. Her diary.** Each night a short page about the day from what was really said. She lets you read it.
-- **M8c. Daydreams.** Short scenes with choices, as in a visual novel: a festival, a rooftop after school, a rainy
-  bus stop. What happened there becomes a shared memory. Needs written scenes, backdrops and a few poses.
-- **M8d. The assistant half.** Summaries of dropped text and files, a focus session she sits through with you, and
-  permission prompts with a log before she may change anything.
+A diary and daydream scenes were considered and turned down by the owner. What came instead is in `m9-screen-life.md`.
 
 ## What to try on Windows
 

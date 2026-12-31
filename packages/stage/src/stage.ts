@@ -1,4 +1,7 @@
 import * as THREE from "three";
+import { Around } from "./around";
+import { DueCard, MuteSign } from "./cards";
+import { closeUp, Loom, vanishScale, type LoomFrame } from "./loom";
 import { TARGET_HEIGHT_M, type Character } from "./character";
 import { capsulesFromSegments, shapesChanged, type Shape } from "./hitmap";
 import type { Host } from "./host";
@@ -124,6 +127,15 @@ export class Stage {
   private squeeze: Squeeze | null = null;
   private sky: HTMLDivElement | null = null;
 
+  private readonly loom = new Loom();
+  private readonly dueCard: DueCard;
+  private readonly muteSign = new MuteSign();
+  private readonly around = new Around();
+  /** She fills the screen: `pxPerMeter` is that of the close-up. */
+  private big = false;
+  /** She was put somewhere else, so hair and cloth must start afresh there. */
+  private jumped = false;
+
   private size = 1;
   private pxPerMeter = PX_PER_METER;
   private character: Character | null = null;
@@ -183,6 +195,7 @@ export class Stage {
       onLand: (speed) => this.blip.land(speed),
       onPop: () => this.blip.pop(),
     });
+    this.wordPx = this.dialogue.config.typography.maxScreenPx;
     options.host.onMusic((music) => this.dancer.hear(music, performance.now()));
     // Smooth edges can only be chosen when drawing starts, so that part waits for the next start.
     options.host.onGraphics((quality) => {
@@ -210,6 +223,13 @@ export class Stage {
     });
     this.squeeze = squeeze;
     options.host.onSqueezeOffer((offer) => (offer ? squeeze.offer(offer) : squeeze.close()));
+    this.dueCard = new DueCard((snooze) => options.host.answerDue(snooze));
+    options.host.onDue((due) => {
+      if (due) this.loom.call(due);
+      else this.loom.over();
+    });
+    options.host.onPresence((presence) => this.around.set(presence));
+    options.host.onMuted((muted) => this.muteSign.set(muted));
     options.host.onDragOver((over) => this.showSky(options.canvas, over));
     options.canvas.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     options.canvas.addEventListener("pointermove", (e) => this.onPointerMove(e));
@@ -243,7 +263,68 @@ export class Stage {
 
   private setScale(size: number): void {
     this.size = Number.isFinite(size) ? Math.min(Math.max(size, MIN_SIZE), MAX_SIZE) : 1;
-    this.pxPerMeter = PX_PER_METER * this.size;
+    if (!this.big) this.pxPerMeter = PX_PER_METER * this.size;
+  }
+
+  /** The scene is as many meters wide and high as fit on the screen. */
+  private fitCamera(): void {
+    this.pxPerMeter = this.big ? closeUp(this.width, this.height, TARGET_HEIGHT_M).pxPerMeter : PX_PER_METER * this.size;
+    this.camera.left = 0;
+    this.camera.right = this.width / this.pxPerMeter;
+    this.camera.top = this.height / this.pxPerMeter;
+    this.camera.bottom = 0;
+    this.camera.updateProjectionMatrix();
+  }
+
+  /** Into the close-up or out of it. She is out of sight at that moment. */
+  private setBig(big: boolean): void {
+    this.big = big;
+    this.fitCamera();
+    // Words hang in the old scale, which no longer fits.
+    this.dialogue.clear();
+    this.dialogue.config.typography.maxScreenPx = big ? Math.max(this.wordPx, Math.min(this.height * 0.065, 84)) : this.wordPx;
+    this.lastX = null;
+    this.lastShapes = null;
+    this.jumped = true;
+    this.options.host.log(big ? `something is due: ${this.loom.due?.kind ?? "answered"}` : "back in her place");
+  }
+
+  /** Folding up into nothing, unfolding again, and the glass shaking under her knuckles: done to the finished picture. */
+  private bend(frame: LoomFrame, character: Character): void {
+    const style = this.options.canvas.style;
+    if (frame.phase === "vanish" || frame.phase === "back") {
+      const { x, y } = vanishScale(frame.phase === "vanish" ? frame.t : 1 - frame.t);
+      const feet = this.toScreen(character.root.position);
+      const middle = feet.y - (TARGET_HEIGHT_M / 2) * this.pxPerMeter;
+      style.transformOrigin = `${feet.x}px ${middle}px`;
+      style.transform = `scale(${x}, ${y})`;
+      if (frame.phase === "vanish" && frame.t >= 0.6 && !this.puffed) this.ring(feet.x, middle);
+      this.puffed = frame.phase === "vanish" && frame.t >= 0.6;
+    } else if (frame.hit) {
+      const fist = this.toScreen(character.fistPosition(new THREE.Vector3()));
+      this.ring(fist.x, fist.y);
+      this.shake = 1;
+    } else if (style.transform) {
+      style.transform = "";
+    }
+    if (frame.big && this.shake > 0) {
+      style.transform = `translate(${6 * this.shake}px, ${-4 * this.shake}px)`;
+      this.shake = this.shake < 0.1 ? 0 : -this.shake * 0.7;
+    }
+  }
+
+  /** The largest her words are at her usual size. */
+  private wordPx = 38;
+  private puffed = false;
+  private shake = 0;
+
+  private ring(x: number, y: number): void {
+    const ring = document.createElement("div");
+    ring.className = "ring";
+    ring.style.left = `${x}px`;
+    ring.style.top = `${y}px`;
+    ring.addEventListener("animationend", () => ring.remove());
+    document.body.append(ring);
   }
 
   /** The user changed her size: the screen is now more or fewer meters wide, so everything is placed again. */
@@ -308,6 +389,10 @@ export class Stage {
   private placeCharacter(): void {
     const character = this.character;
     if (!character) return;
+    if (this.big) {
+      this.jumped = true;
+      return;
+    }
     const pose = this.body.pose(performance.now());
     const x = pose?.x ?? this.floor.maxX;
     character.root.position.set(x / this.pxPerMeter, this.floorMargin / this.pxPerMeter, 0);
@@ -315,6 +400,13 @@ export class Stage {
     character.root.updateMatrixWorld(true);
     // Hair and cloth remember where they were; after a jump they must start from the new place.
     character.resetPhysics();
+  }
+
+  /** Where she is while she fills the screen. */
+  private closePlacement(up: number): Placement {
+    const { feetPx } = closeUp(this.width, this.height, TARGET_HEIGHT_M);
+    const y = feetPx - this.floorMargin - (1 - up) * this.height;
+    return { x: this.width / 2, y, walking: false, direction: 0, held: false, perched: false };
   }
 
   /** Where she is while the user holds her (or has just let go and the engine has not answered yet). */
@@ -359,7 +451,7 @@ export class Stage {
 
   /** While she hides, tells the engine when the pointer comes near her edge (and when it goes away again). */
   private watchPointerNearHiding(pose: Pose | null): void {
-    if (pose?.mode !== "hidden") {
+    if (pose?.mode !== "hidden" || this.loom.active) {
       this.nearTracking = false;
       return;
     }
@@ -389,7 +481,7 @@ export class Stage {
   private onPointerDown(e: PointerEvent): void {
     this.blip.unlock(); // a browser only allows sound after a click
     const character = this.character;
-    if (e.button !== 0 || !character || !this.placed) return;
+    if (e.button !== 0 || !character || !this.placed || this.loom.active) return;
     const feet = this.toScreen(character.root.position);
     this.drag = { offsetX: e.clientX - feet.x, offsetY: e.clientY - feet.y, active: false, startX: e.clientX, startY: e.clientY };
     try {
@@ -446,11 +538,7 @@ export class Stage {
     const ratio = window.devicePixelRatio * PRESETS[this.quality].renderScale;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(this.width, this.height, false);
-    this.camera.left = 0;
-    this.camera.right = this.width / this.pxPerMeter;
-    this.camera.top = this.height / this.pxPerMeter;
-    this.camera.bottom = 0;
-    this.camera.updateProjectionMatrix();
+    this.fitCamera();
     if (this.width > LEFT_MARGIN_PX + RIGHT_MARGIN_PX + 100) this.markWindowSized();
     this.placeCharacter();
     // A different width means a different floor; the engine moves her inside it if needed.
@@ -496,7 +584,11 @@ export class Stage {
     // Where is she? Normally the engine says (a directive, worked out against its clock). While the user holds her,
     // the pointer decides. Hiding slides smoothly between "hidden" and "peeking".
     const pose = this.body.pose(now);
-    const placed = this.drag?.active ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
+    const loom = this.loom.update(dt, this.placed && !this.drag && !this.squeeze?.active);
+    const usual = this.drag?.active ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
+    if (loom.big !== this.big) this.setBig(loom.big);
+    const placed = loom.big ? this.closePlacement(loom.up) : usual;
+    this.dueCard.show(loom.phase === "rise" || loom.phase === "here" ? this.loom.due : null);
     let walking = false;
     let direction = 0;
     let dangling = false;
@@ -504,7 +596,8 @@ export class Stage {
     const sit = this.sit.step(placed?.perched ? 1 : 0, dt, 10);
     // Resting on the floor (sitting or asleep) and reactions come from the engine's pose, but not while the user
     // holds her: then she just dangles.
-    const settled = !this.drag?.active && pose?.mode === "free" ? pose.settle : null;
+    const posture = this.around.posture(now, !!this.drag || !!pose?.react || this.loom.active || !!this.squeeze?.active || pose?.mode !== "free");
+    const settled = !this.drag?.active && !loom.big && pose?.mode === "free" ? (pose.settle ?? posture) : null;
     const floorSit = this.floorSit.step(settled ? 1 : 0, dt, 6);
     const slump = this.slump.step(settled === "sleep" ? 1 : 0, dt, 3);
     let mood = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
@@ -527,7 +620,12 @@ export class Stage {
       walking = placed.walking;
       direction = placed.direction;
       dangling = placed.held;
+      if (this.jumped) {
+        this.jumped = false;
+        character.resetPhysics();
+      }
     }
+    this.bend(loom, character);
     const blend = this.walkBlend.step(walking ? 1 : 0, dt, 8);
     const yaw = this.turn.step(direction * WALK_TURN, dt, 6);
     character.root.rotation.y = yaw;
@@ -539,14 +637,14 @@ export class Stage {
     const distance = this.cursor ? Math.hypot(this.cursor.x - head.x, this.cursor.y - head.y) : Infinity;
 
     const near = distance < NEAR_PX;
-    this.tier = this.governor.update(now, { hidden: !this.visible, engaged: near || this.mouth.speaking(now) });
+    this.tier = this.governor.update(now, { hidden: !this.visible, engaged: near || this.mouth.speaking(now) || (this.loom.active && loom.phase !== "here") });
     const rates = PRESETS[this.quality].fps;
     let fps = rates[this.tier];
     if (fps === 0) return; // suspended: stop drawing; the visibility event restarts the loop
 
     // Small movements of her own, only while she is on her feet and nothing else wants her body.
     const free =
-      this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && !this.dialogue.busy && !this.squeeze?.active;
+      this.placed && !this.drag && !this.loom.active && pose?.mode === "free" && !walking && !settled && !pose.react && !this.dialogue.busy && !this.squeeze?.active;
     for (const slot of CLIP_SLOTS) {
       if (slot in IDLE_SECONDS) this.idle.setClipSeconds(slot as IdleSlot, character.clipSeconds(slot, this.clipBlender.variant(slot)));
     }
@@ -556,9 +654,9 @@ export class Stage {
       this.showing.time += dt;
       if (this.drag?.active || this.showing.time >= (clipSeconds(this.showing.slot) ?? 0) - FADE_S) this.showing = null;
     }
-    const sitting = (placed?.perched ?? false) && !this.drag && !pose?.react && !this.squeeze?.active;
+    const sitting = (placed?.perched ?? false) && !this.drag && !this.loom.active && !pose?.react && !this.squeeze?.active;
     const dancing = (free || sitting) && this.dancer.wants(now);
-    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near });
+    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near || this.around.working });
     let dance = this.dancer.update(dt, now, dancing);
     // Her own `dance` clip does the moving instead.
     if (dance && !sitting && character.clipCount("dance") > 0) dance = null;
@@ -571,10 +669,10 @@ export class Stage {
         {
           held: dangling,
           perched: placed?.perched ?? false,
-          otherPose: walking || !!settled || pose?.mode === "hidden" || !this.placed,
+          otherPose: walking || !!settled || pose?.mode === "hidden" || !this.placed || this.loom.active,
           tail,
           dancing: free && dancing,
-          react: pose?.react ?? null,
+          react: this.loom.active ? null : (pose?.react ?? null),
           gesture,
         },
         (slot) => character.clipCount(slot) > 0,
@@ -587,10 +685,10 @@ export class Stage {
       idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : IDLE_SECONDS[slot] / 2, 1);
     }
     // A gesture at a sleepy frame rate would look like a slide show.
-    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy) fps = Math.max(fps, rates.IDLE);
+    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy || this.loom.active) fps = Math.max(fps, rates.IDLE);
 
     // Patting: the pointer rubbing over her head. Only while she is on her feet or sitting, and nobody holds her.
-    const pattable = this.placed && !this.drag && (pose?.mode === "free" || pose?.mode === "perched");
+    const pattable = this.placed && !this.drag && !this.loom.active && (pose?.mode === "free" || pose?.mode === "perched");
     if (this.pats.update(now, this.cursor, distance < PAT_RADIUS_PX * this.size, pattable)) {
       this.options.host.bodyEvent({ type: "pat" });
     }
@@ -617,8 +715,12 @@ export class Stage {
     if (this.drag?.active) this.squeeze?.close();
     const hold = this.squeeze?.update(dt, head, this.pxPerMeter, this.width);
     if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
+    const signing = this.muteSign.update(dt, this.placed && !this.drag && !this.loom.active && !this.squeeze?.active, head, this.pxPerMeter);
+    if (signing) fps = Math.max(fps, rates.IDLE);
+    if (loom.big) idle = { ...idle, chestPitch: idle.chestPitch + 0.1, headRoll: idle.headRoll + 0.07 * Math.sin(time * 1.3), smile: 0.4 };
     character.update({
-      hold,
+      hold: signing ?? hold,
+      knock: loom.knock,
       dance: dance?.limbs,
       dt,
       time,
@@ -628,7 +730,7 @@ export class Stage {
         pitch: this.pitch.step(target.pitch, dt, 9) * (1 - slump) * (1 - idle.attention),
       },
       mouth: this.mouth.open(now),
-      blink: Math.max(this.blink.update(dt), slump, idle.eyesClosed),
+      blink: Math.max(this.blink.update(dt), slump, idle.eyesClosed, loom.big ? 0 : this.around.heavyEyes(time)),
       breath: breathing(time),
       lookTarget: this.lookTarget,
       // Held, she dangles: the legs sway slowly instead of walking.
@@ -670,7 +772,9 @@ export class Stage {
   private publishHitShapes(now: number, character: Character): void {
     if (now - this.lastPublishMs < HIT_PUBLISH_MS) return;
     this.lastPublishMs = now;
-    const segments = character.segments().map((s) => ({
+    // While she fills the screen only the card takes clicks: everything else still reaches the programs behind her.
+    const body = this.loom.active ? [] : character.segments();
+    const segments = body.map((s) => ({
       a: this.toScreen(s.a),
       b: this.toScreen(s.b),
       r: s.radius * this.pxPerMeter,
@@ -678,6 +782,8 @@ export class Stage {
     this.shapes = capsulesFromSegments(segments);
     const card = this.squeeze?.rect();
     if (card) this.shapes.push(card);
+    const due = this.dueCard.rect();
+    if (due) this.shapes.push(due);
     if (shapesChanged(this.lastShapes, this.shapes)) {
       this.lastShapes = this.shapes;
       this.options.host.publishHitShapes(this.shapes);
