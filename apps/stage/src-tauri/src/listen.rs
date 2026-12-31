@@ -116,8 +116,17 @@ pub async fn listen_stop(app: AppHandle) -> Result<String, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// How many threads the speech program gets: half of the PC's, and at most 4 (its own default).
+///
+/// Its threads wait for each other after every small step. With one on every core, anything else that is running
+/// (drawing her without a graphics card, for instance) holds all of them up, and a phrase takes many times longer.
+fn threads(cores: usize) -> usize {
+    (cores / 2).clamp(1, 4)
+}
+
 /// Runs the one program from the speech folder, with fixed arguments and no shell.
 fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
     let mut command = Command::new(dir.join(PROGRAM));
     command
         .arg("-m")
@@ -125,6 +134,7 @@ fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
         .arg("-f")
         .arg(wav)
         .args(["-l", "en", "-nt", "-np"])
+        .args(["-t", &threads(cores).to_string()])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
@@ -150,4 +160,14 @@ fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
         return Err(format!("{PROGRAM} failed ({})", output.status));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::threads;
+
+    #[test]
+    fn speech_leaves_cores_for_everything_else() {
+        assert_eq!([1, 2, 4, 6, 8, 32].map(threads), [1, 1, 2, 3, 4, 4]);
+    }
 }
