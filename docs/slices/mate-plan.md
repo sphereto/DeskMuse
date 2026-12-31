@@ -63,3 +63,5 @@ Quick commands (time, date, sums, opening apps) are built; see `m4a-quick-comman
 Weather and web search are built; see `m4b-weather-and-search.md`.
 
 Loose phrasing through a connected AI is built; see `m4c-loose-phrasing.md`.
+
+Dropping files on her and compressing a picture are built; see `m5a-dropped-files.md`.

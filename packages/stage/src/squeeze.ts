@@ -2,14 +2,22 @@
 // does the work and only tells us names and sizes.
 
 export interface SqueezeOffer {
+  id: number;
   name: string;
   before: number;
   /** Size of the copy at Light, Balanced and Smallest. */
-  sizes: [number, number, number];
+  /** `null` while they are still being worked out. */
+  sizes: [number, number, number] | null;
+}
+
+export interface SqueezeDone {
+  line: string;
+  saved: boolean;
 }
 
 export interface SqueezeHost {
-  run(level: number): Promise<string>;
+  run(id: number, level: number): Promise<SqueezeDone>;
+  show(id: number): Promise<void>;
 }
 
 /** Arm pose: -0.62 is hands wide apart, 0.2 is hands meeting. */
@@ -54,6 +62,12 @@ export class Squeeze {
     this.turn++;
     this.open = true;
     this.target = READY;
+    const { sizes } = offer;
+    if (!sizes) {
+      this.card.textContent = "Let me see…";
+      this.card.hidden = this.picture.hidden = false;
+      return;
+    }
     this.card.innerHTML = `<b></b><div class="row"><span>How small?</span><strong></strong></div>
       <input type="range" min="0" max="2" value="1" aria-label="How small">
       <div class="row"><span>Light</span><span>Balanced</span><span>Smallest</span></div>
@@ -64,13 +78,13 @@ export class Squeeze {
     const slider = part<HTMLInputElement>("input");
     const choose = () => {
       const level = Number(slider.value);
-      part("strong").textContent = sizeText(offer.sizes[level] ?? 0);
+      part("strong").textContent = sizeText(sizes[level] ?? 0);
       part("small").textContent = NOTES[level] ?? "";
     };
     slider.oninput = choose;
     choose();
     part("button.quiet").onclick = () => this.close();
-    part("button.go").onclick = () => void this.press(Number(slider.value));
+    part("button.go").onclick = () => void this.press(offer.id, Number(slider.value));
     this.card.hidden = this.picture.hidden = false;
   }
 
@@ -80,21 +94,41 @@ export class Squeeze {
     this.card.hidden = this.picture.hidden = true;
   }
 
-  private async press(level: number): Promise<void> {
+  private async press(id: number, level: number): Promise<void> {
     const turn = ++this.turn;
     const depth = PRESSED[level] ?? PRESSED[1];
     this.card.textContent = "Nngh…";
-    const work = this.host.run(level).catch((error: unknown) => String(error));
+    const work = this.host.run(id, level).catch((error: unknown) => ({ line: String(error), saved: false }));
     for (const gap of [depth, depth - 0.2, depth, depth - 0.2, depth]) {
       this.target = gap;
       await wait(420);
       if (turn !== this.turn) return;
     }
-    const line = await work;
+    const { line, saved } = await work;
     if (turn !== this.turn) return;
     this.target = READY;
     this.card.textContent = line;
-    await wait(7000);
+    const button = (label: string, style: string, act: () => void) => {
+      const made = document.createElement("button");
+      made.textContent = label;
+      made.className = style;
+      made.onclick = act;
+      return made;
+    };
+    const row = document.createElement("div");
+    row.className = "row";
+    row.append(button("Close", "quiet", () => this.close()));
+    if (saved) {
+      row.append(
+        button("Show in folder", "go", () => {
+          void this.host.show(id).catch((error: unknown) => {
+            this.card.textContent = String(error);
+          });
+        }),
+      );
+    }
+    this.card.append(row);
+    await wait(15000);
     if (turn === this.turn) this.close();
   }
 

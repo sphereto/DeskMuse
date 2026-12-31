@@ -20,4 +20,4 @@ is packed harder with the same pixels. If the copy would not be smaller, nothing
 
 ## Not built
 
-Show in folder, dragging the copy out, comparing before and after, other formats, and several pictures at once.
+Dragging the copy out, comparing before and after, other formats, and several pictures at once.

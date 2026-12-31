@@ -124,3 +124,21 @@ mod imp {
         Ok(())
     }
 }
+/// Opens the folder holding `file`, with the file selected.
+#[cfg(windows)]
+pub fn show_file(file: &std::path::Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+
+    // Explorer wants the quotes around the path alone, which the usual quoting would not give.
+    // A Windows path cannot itself contain a quote.
+    std::process::Command::new("explorer.exe")
+        .raw_arg(format!("/select,\"{}\"", file.display()))
+        .spawn()
+        .map(drop)
+        .map_err(|_| "I couldn\u{2019}t open the folder.".into())
+}
+
+#[cfg(not(windows))]
+pub fn show_file(_file: &std::path::Path) -> Result<(), String> {
+    Err("I can only open folders on Windows.".into())
+}

@@ -817,7 +817,8 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
 
 /// Looks at what was dropped on her and has her say what it is.
 fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
-    app.state::<quick::LastPicture>().set(&paths);
+    let id = app.state::<quick::LastPicture>().set(&paths);
+    squeeze::close(app);
     let app = app.clone();
     // Counting a big folder takes a moment, which the window must not wait for.
     thread::spawn(move || {
@@ -825,7 +826,7 @@ fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
         if let [only] = paths.as_slice()
             && squeeze::suits(only)
         {
-            match squeeze::offer(&app, only) {
+            match squeeze::offer(&app, id, only) {
                 Ok(()) => return,
                 Err(e) => eprintln!("warning: {e}"),
             }
@@ -905,6 +906,7 @@ fn main() {
             engine_attach,
             engine_body_event,
             squeeze::squeeze_run,
+            squeeze::squeeze_show,
             chat_send,
             listen::listen_start,
             startup::startup_state,

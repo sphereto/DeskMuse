@@ -2,6 +2,9 @@
 
 Start here. Documents are written to be read in this order.
 
+She is now a desktop mate and assistant (ADR-0036). For what is being built today, read `slices/mate-plan.md`; the
+documents about simulation below are history.
+
 1. `vision/product-vision.md` — what we are building, principles, confirmed requirements.
 2. `architecture/overview.md` — the system in one picture: engine (brain), Stage (body), Companion (UI).
 3. `architecture/engine-concepts.md` — simulation, personality development, activities, memory, perception.

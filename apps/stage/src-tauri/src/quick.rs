@@ -67,22 +67,53 @@ pub fn answer(app: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
 
 /// The JPEG or PNG last dropped on her, until something else is dropped.
 #[derive(Default)]
-pub struct LastPicture(Mutex<Option<PathBuf>>);
+pub struct LastPicture(Mutex<Dropped>);
+
+#[derive(Default)]
+struct Dropped {
+    /// Counts drops, so an answer about an earlier one can be told apart.
+    id: u64,
+    picture: Option<PathBuf>,
+    copy: Option<PathBuf>,
+}
 
 impl LastPicture {
-    pub fn set(&self, dropped: &[PathBuf]) {
-        let picture = match dropped {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Dropped> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes note of a new drop and returns its number.
+    pub fn set(&self, dropped: &[PathBuf]) -> u64 {
+        let mut last = self.lock();
+        last.picture = match dropped {
             [only] if shrink::format_of(only).is_some() => Some(only.clone()),
             _ => None,
         };
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = picture;
+        last.copy = None;
+        last.id += 1;
+        last.id
     }
 
     pub fn get(&self) -> Option<PathBuf> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+        self.lock().picture.clone()
+    }
+
+    /// The picture from drop `id`, unless something else has been dropped since.
+    pub fn of(&self, id: u64) -> Option<PathBuf> {
+        let last = self.lock();
+        last.picture.clone().filter(|_| last.id == id)
+    }
+
+    pub fn saved(&self, id: u64, copy: PathBuf) {
+        let mut last = self.lock();
+        if last.id == id {
+            last.copy = Some(copy);
+        }
+    }
+
+    pub fn copy_of(&self, id: u64) -> Option<PathBuf> {
+        let last = self.lock();
+        last.copy.clone().filter(|_| last.id == id)
     }
 }
 

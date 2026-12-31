@@ -1,26 +1,44 @@
-# Documentation index
+<img src="docs/brand/banner.png" alt="DeskMuse, your virtual companion" width="100%" />
 
-Start here. Documents are written to be read in this order.
+Koharu lives on your Windows desktop. She talks and listens, keeps your reminders and lists, and helps with small everyday things.
 
-She is now a desktop mate and assistant (ADR-0036). For what is being built today, read `slices/mate-plan.md`; the
-documents about simulation below are history.
+> **Early test build.** There's no installer or release yet.
 
-1. `vision/product-vision.md` — what we are building, principles, confirmed requirements.
-2. `architecture/overview.md` — the system in one picture: engine (brain), Stage (body), Companion (UI).
-3. `architecture/engine-concepts.md` — simulation, personality development, activities, memory, perception.
-4. `architecture/embodiment-contract.md` — the message contract between the Rust engine and the renderer.
-5. `architecture/windowing-and-overlay.md` — transparent Stage window, click-through, Companion window.
-6. `architecture/graphics-presets.md` — Potato / Low / Medium / High / Max renderer options and render tiers.
-7. `adr/` — numbered architecture decision records. Read `adr/README.md` for the index and status meanings.
-8. `slices/` — the delivery plan: overview, charter template, and per-slice charters.
-9. `guides/` — local setup, testing, animation authoring, VRM checklist, Rust learning plan, hardware baseline.
-10. `security/` — permission policy, command execution policy, threat model.
-11. `specs/` — the full v0.2 and v0.3 specifications (see `specs/README.md`).
-12. `glossary.md`, `risks.md`, `open-decisions.md` — living reference documents.
+## What she can do
 
-## Maintenance rules
+| Ask her | She will |
+|---|---|
+| “what time is it?”, “what is 18 × 24?” | Tell you the time or do the sum |
+| “remind me to stretch in 20 minutes” | Remind you |
+| “timer 5 minutes tea”, “how long is left?” | Run a timer and say what's left |
+| “what's on my list?” | Read your list and reminders |
+| “open notepad” | Open the app |
+| “volume up”, “mute the sound” | Change your PC's volume |
 
-1. A behavior change updates its doc in the same pull request.
-2. Accepted ADRs are immutable. A change is a new ADR that supersedes the old one.
-3. Every slice ends with a short done-report in `slices/`.
-4. `open-decisions.md` and `risks.md` are kept current at the end of each slice.
+Type to her, or hold **Ctrl+Alt+Space** and speak. Chatting with an AI model is optional: Anthropic, or an OpenAI-style service such as a local Ollama.
+
+## Try it
+
+1. Open the [Actions tab](../../actions/workflows/ci.yml) and pick a recent successful **ci** run on `main`.
+2. Download **DeskMuse-test-windows** (needs a GitHub account).
+3. Unzip it and run `run-stage.ps1`.
+
+Speaking to her needs a one-time [speech recognition download](docs/slices/m3b-push-to-talk.md).
+
+## Privacy
+
+- The quick commands above are handled on your PC.
+- Speech is turned into text on your PC.
+- Weather sends your city to Open-Meteo, only when you ask.
+- If you turn on an AI service, your chats go to that service.
+
+## Build from source
+
+See the [local development guide](docs/guides/local-dev.md). `./scripts/check.ps1` runs the checks.
+
+## Credits and licence
+
+- Koharu's model: “FREE 3” by AnimeFreak, from VRoid Hub, under [its own terms](docs/measurements/asset-ledger.md).
+- Fonts: Outfit and Manrope, SIL Open Font License.
+- Weather data: Open-Meteo.com, CC BY 4.0.
+- No licence has been chosen for the code yet, so all rights are reserved.

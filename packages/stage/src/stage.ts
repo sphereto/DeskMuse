@@ -111,6 +111,7 @@ export class Stage {
   private readonly idle = new IdleDirector();
   private readonly clipBlender = new ClipBlender();
   private squeeze: Squeeze | null = null;
+  private sky: HTMLDivElement | null = null;
 
   private size = 1;
   private pxPerMeter = PX_PER_METER;
@@ -174,10 +175,13 @@ export class Stage {
     });
     if (options.floorMarginPx) this.floorMargin = options.floorMarginPx;
     options.host.onSurfaces((perches) => (this.surfaces = perches));
-    const squeeze = new Squeeze({ run: (level) => options.host.squeeze(level) });
+    const squeeze = new Squeeze({
+      run: (id, level) => options.host.squeeze(id, level),
+      show: (id) => options.host.showCopy(id),
+    });
     this.squeeze = squeeze;
-    options.host.onSqueezeOffer((offer) => squeeze.offer(offer));
-    options.host.onDragOver((over) => options.canvas.classList.toggle("sky", over));
+    options.host.onSqueezeOffer((offer) => (offer ? squeeze.offer(offer) : squeeze.close()));
+    options.host.onDragOver((over) => this.showSky(options.canvas, over));
     options.canvas.addEventListener("pointerdown", (e) => this.onPointerDown(e));
     options.canvas.addEventListener("pointermove", (e) => this.onPointerMove(e));
     options.canvas.addEventListener("pointerup", (e) => this.onPointerUp(e));
@@ -188,6 +192,24 @@ export class Stage {
     });
     window.addEventListener("resize", () => this.resize());
     this.resize();
+  }
+
+  /** While something is held over her she becomes her own silhouette, filled with sky. */
+  private showSky(canvas: HTMLCanvasElement, over: boolean): void {
+    this.sky?.remove();
+    this.sky = null;
+    canvas.style.opacity = "";
+    if (!over) return;
+    // The drawing is only readable in the same task that drew it.
+    this.renderer.render(this.scene, this.camera);
+    const mask = `url(${canvas.toDataURL()})`;
+    const sky = document.createElement("div");
+    sky.className = "sky";
+    sky.style.maskImage = mask;
+    sky.style.maskSize = "100% 100%";
+    document.body.append(sky);
+    this.sky = sky;
+    canvas.style.opacity = "0";
   }
 
   private setScale(size: number): void {

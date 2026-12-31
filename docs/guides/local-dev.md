@@ -7,7 +7,7 @@ Verify current versions and installers when you install.
 1. **Rust** via rustup, MSVC toolchain, stable. Then pin the exact version in `rust-toolchain.toml`.
 2. **Visual Studio Build Tools** with the "Desktop development with C++" workload.
 3. **Node.js LTS** and **pnpm**.
-4. **Git**, and a GitHub account with the repository (private).
+4. **Git**, and a GitHub account.
 5. **WebView2 runtime** (usually present with Edge on Windows 10 22H2; Tauri's installer can bootstrap it).
 6. **Blender** (4.2 LTS or newer) and the **VRM Add-on for Blender** from the Blender Extensions platform.
 7. **VS Code** with rust-analyzer (see `.vscode/extensions.json`).
