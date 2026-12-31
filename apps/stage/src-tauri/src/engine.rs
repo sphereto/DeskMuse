@@ -1014,8 +1014,12 @@ fn run(
             }
             answer(brain, app, &mut ai, &mut services.memory, &user, text, now);
         } else if let Some(Command::Plans { op, reply }) = command {
+            // Only looking must not say so: the plans pages look again each time they hear it, which would never end.
+            let changed = !matches!(op, crate::plans::PlanOp::View);
             let view = services.plans.edit(&services.memory, op, unix_ms());
-            let _ = app.emit("plans-changed", ());
+            if changed {
+                let _ = app.emit("plans-changed", ());
+            }
             let _ = reply.send(view);
         } else if let Some(Command::Memory { op, reply }) = command {
             let now = unix_ms();
