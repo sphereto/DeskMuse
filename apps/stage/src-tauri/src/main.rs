@@ -328,6 +328,8 @@ struct HerView {
     talk_key: &'static str,
     dance: bool,
     graphics: &'static str,
+    temperament: &'static str,
+    talks_first: bool,
     /// She wears a model the user gave her.
     own_character: bool,
     /// See [`speech_setup::state`].
@@ -351,9 +353,11 @@ struct HerChoices {
     voice_muted: bool,
     weather_city: String,
     talk_key: String,
-    /// The old chat page does not know these two, so leaving them out changes nothing.
+    /// The old chat page does not know the rest, so leaving them out changes nothing.
     dance: Option<bool>,
     graphics: Option<String>,
+    temperament: Option<String>,
+    talks_first: Option<bool>,
 }
 
 /// A full-screen app is in front.
@@ -413,6 +417,8 @@ fn her_get(app: AppHandle) -> HerView {
         talk_key: settings.talk_key(),
         dance: settings.dance,
         graphics: settings.graphics(),
+        temperament: engine::temperament(&settings),
+        talks_first: settings.talks_first,
         own_character: character::is_own(&app),
         speech: speech_setup::state(&app),
         always_on_top: settings.always_on_top,
@@ -448,6 +454,9 @@ fn her_set(
     settings.dance = choices.dance.unwrap_or(settings.dance);
     settings.graphics = choices.graphics.unwrap_or(settings.graphics);
     settings.graphics = settings.graphics().into();
+    settings.temperament = choices.temperament.unwrap_or(settings.temperament);
+    settings.temperament = engine::temperament(&settings).into();
+    settings.talks_first = choices.talks_first.unwrap_or(settings.talks_first);
     // Before saving, so a key another program owns is never saved.
     if settings.talk_key() != old_key {
         talk_key::change(&app, old_key, settings.talk_key())?;
@@ -512,7 +521,7 @@ fn memory_get(engine: State<'_, engine::EngineHandle>) -> Result<engine::MemoryV
     engine.memory(engine::MemoryOp::View)
 }
 
-/// Changes her memory: `forget` and `restore` act on one fact (`id`), `forgetAll` on everything, `unlock` opens a
+/// Changes her memory: `forget` and `restore` act on one fact (`id`), `forgetComing` on something coming up, `forgetAll` on everything, `unlock` opens a
 /// locked memory with the recovery `key`, and `recoveryKey` asks to see that key.
 #[tauri::command]
 fn memory_edit(
@@ -524,6 +533,7 @@ fn memory_edit(
     let op = match (action.as_str(), id) {
         ("forget", Some(id)) => engine::MemoryOp::Forget(id),
         ("restore", Some(id)) => engine::MemoryOp::Restore(id),
+        ("forgetComing", Some(id)) => engine::MemoryOp::ForgetComing(id),
         ("forgetAll", _) => engine::MemoryOp::ForgetAll,
         ("recoveryKey", _) => engine::MemoryOp::RecoveryKey,
         ("unlock", _) => engine::MemoryOp::Unlock(key.unwrap_or_default()),

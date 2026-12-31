@@ -220,6 +220,16 @@ const MOODS: [&str; 7] = [
     "surprised",
 ];
 
+/// A line that may carry mood tags: they go to the dialogue only.
+fn spoken(line: &str, duration_ms: u64) -> Say {
+    let text = without_moods(line);
+    Say {
+        marked: (text != line).then(|| line.to_string()),
+        text,
+        duration_ms,
+    }
+}
+
 /// `text` without its mood tags. Other bracketed text is left alone.
 fn without_moods(text: &str) -> String {
     let mut plain = text.to_string();
@@ -319,6 +329,8 @@ pub struct Brain {
     /// What she knows about the user, for `{name}`-style placeholders in her lines. Set by the host from its memory;
     /// not part of her saved state (the memory has its own).
     user_facts: BTreeMap<String, String>,
+    /// Lines that take the place of a trigger's usual ones (her temperament). Set by the host, not saved.
+    own_lines: BTreeMap<String, Vec<String>>,
     /// The life simulation (ADR-0036: discontinued). When false she never chooses anything to do: she stays put.
     life: bool,
     /// When true, letting go of her drops her to the floor or a window. The life simulation always has gravity.
@@ -356,6 +368,7 @@ impl Brain {
             last_lines: BTreeMap::new(),
             last_wake_ms: None,
             user_facts: BTreeMap::new(),
+            own_lines: BTreeMap::new(),
             life: true,
             gravity: true,
             held_from: (start_x, 0.0),
@@ -397,6 +410,7 @@ impl Brain {
             last_lines: snapshot.last_lines,
             last_wake_ms: None,
             user_facts: BTreeMap::new(),
+            own_lines: BTreeMap::new(),
             life: true,
             gravity: true,
             held_from: (snapshot.floor.min_x, 0.0),
@@ -860,7 +874,7 @@ impl Brain {
         }
         let roll = self.rng.next_f64();
         let Some((pick, text)) = conversation::pick_line(
-            &t.lines,
+            self.own_lines.get(trigger).unwrap_or(&t.lines),
             &self.user_facts,
             roll,
             self.last_lines.get(trigger).copied(),
@@ -870,11 +884,7 @@ impl Brain {
         self.last_lines.insert(trigger.to_string(), pick);
         self.last_said_ms = Some(now_ms);
         let duration_ms = (1800 + 60 * text.chars().count() as u64).min(6000);
-        event.say = Some(Say {
-            text,
-            duration_ms,
-            marked: None,
-        });
+        event.say = Some(spoken(&text, duration_ms));
         event
     }
 
@@ -905,6 +915,11 @@ impl Brain {
     /// Tells her what the user has told her (name, home, ...), for `{name}`-style placeholders in her lines.
     pub fn set_user_facts(&mut self, facts: BTreeMap<String, String>) {
         self.user_facts = facts;
+    }
+
+    /// Lines to use instead of the usual ones for the triggers named, such as "react.happy".
+    pub fn set_own_lines(&mut self, lines: BTreeMap<String, Vec<String>>) {
+        self.own_lines = lines;
     }
 
     /// How she is, in plain words, for the AI's prompt: what she is doing and the feelings that stand out.
@@ -1116,11 +1131,7 @@ impl Brain {
             }
         };
         self.last_said_ms = Some(now_ms);
-        event.say = Some(Say {
-            text: text.to_string(),
-            duration_ms,
-            marked: None,
-        });
+        event.say = Some(spoken(text, duration_ms));
         event
     }
 

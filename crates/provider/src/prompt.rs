@@ -47,6 +47,8 @@ pub struct Moment {
     pub feelings: Vec<String>,
     /// What she remembers about the user, one sentence each ("The user's name is Sam."), strongest first.
     pub remembered: Vec<String>,
+    /// How she is with the user and what is going on between them, one sentence each.
+    pub between: Vec<String>,
 }
 
 /// Roughly four characters per token, then some room for the end of a sentence.
@@ -88,6 +90,12 @@ pub fn build_request(persona: &Persona, moment: &Moment, history: &[Turn], user:
         );
         for fact in &moment.remembered {
             system.push_str(&format!("\n- {}", fact.trim()));
+        }
+    }
+    if !moment.between.is_empty() {
+        system.push_str("\n\nYou and the user:");
+        for line in &moment.between {
+            system.push_str(&format!("\n- {}", line.trim()));
         }
     }
     for rule in &persona.style {
@@ -170,6 +178,7 @@ mod tests {
     fn the_prompt_carries_who_where_and_how_she_feels() {
         let moment = Moment {
             doing: "resting on the floor".into(),
+            between: vec!["You are shy.".into()],
             feelings: vec!["very sleepy".into(), "a little lonely".into()],
             ..Moment::default()
         };
@@ -179,6 +188,7 @@ mod tests {
         assert!(req.system.contains("very sleepy, a little lonely"));
         assert!(req.system.contains("at most 120 characters"));
         assert!(req.system.contains("- Be warm."));
+        assert!(req.system.contains("- You are shy."));
         assert_eq!(req.user, "hi");
         assert!(req.max_tokens >= 24);
     }

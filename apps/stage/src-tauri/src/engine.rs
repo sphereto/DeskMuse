@@ -8,6 +8,7 @@
 use crate::plans::{self, PlanOp, PlansView};
 use brain::life::{self, Loaded};
 use brain::{ActivitiesProfile, BodyView, Brain, Event, Floor, Perch};
+use heart::{Heart, Lines};
 use memory::Memory;
 use memory::vault::KeyKeeper;
 use planner::TimeZone;
@@ -260,6 +261,7 @@ pub fn spawn(app: AppHandle) -> Result<EngineHandle, String> {
         rebuild,
         plans,
         memory,
+        heart: None,
         settings_file: settings_file.clone(),
     };
     app.manage(SettingsFile(settings_file));
@@ -358,6 +360,8 @@ impl Mode {
 pub enum MemoryOp {
     View,
     Forget(u64),
+    /// Something coming up in the user's life.
+    ForgetComing(u64),
     Restore(u64),
     ForgetAll,
     /// Show the key to write down.
@@ -385,6 +389,12 @@ pub struct TurnView {
     her: String,
 }
 
+#[derive(Serialize)]
+pub struct ComingView {
+    id: u64,
+    sentence: String,
+}
+
 /// What the memory browser shows. Facts come strongest first, then the faded (archived) ones.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -394,6 +404,9 @@ pub struct MemoryView {
     saved: bool,
     facts: Vec<FactView>,
     recent: Vec<TurnView>,
+    coming: Vec<ComingView>,
+    /// Different days on which the user was here.
+    days_together: u32,
     turn_count: usize,
     /// There is a saved memory that could not be opened.
     locked: bool,
@@ -415,10 +428,54 @@ struct Services {
     rebuild: Rebuild,
     memory: Memory,
     plans: plans::Plans,
+    /// `None` while her memory is locked: she cannot tell whether she knows the user.
+    heart: Option<Heart>,
     settings_file: Option<PathBuf>,
 }
 
 impl Services {
+    /// Reads her side of the friendship, if that has not been done and can be now.
+    fn open_heart(&mut self) {
+        if self.heart.is_some() || self.memory.is_locked() {
+            return;
+        }
+        match Lines::from_json(TEMPERAMENTS_JSON) {
+            Ok(lines) => {
+                self.heart = Some(Heart::new(
+                    self.memory.load_beside(HEART_FILE).as_deref(),
+                    self.memory.known_since(),
+                    unix_ms(),
+                    TimeZone::system(),
+                    lines,
+                ));
+            }
+            Err(e) => eprintln!("warning: {e}"),
+        }
+    }
+
+    fn save_heart(&self) {
+        if let Some(heart) = &self.heart
+            && let Err(e) = self.memory.save_beside(HEART_FILE, &heart.to_json())
+        {
+            eprintln!("warning: could not save what is coming up: {e}");
+        }
+    }
+
+    /// Applies the choices about her character.
+    fn apply_character(&mut self, brain: &mut Brain) {
+        self.open_heart();
+        let settings = self
+            .settings_file
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
+        if let Some(heart) = &mut self.heart {
+            let temperament = temperament(&settings);
+            heart.set_character(temperament, settings.talks_first);
+            brain.set_own_lines(heart.lines().reactions(temperament));
+        }
+    }
+
     /// Whether the settings (or the environment) say she may keep what you talk about.
     fn remember_setting(&self) -> bool {
         let vars = current_settings(self.settings_file.as_deref());
@@ -427,6 +484,25 @@ impl Services {
             Some("off" | "0" | "false" | "no")
         )
     }
+}
+
+const TEMPERAMENTS_JSON: &str =
+    include_str!("../../../../characters/koharu/profile/temperaments.json");
+const HEART_FILE: &str = "heart.enc";
+/// How often she looks whether there is something to say. A look costs next to nothing.
+const HEART_EVERY: Duration = Duration::from_secs(30);
+
+/// The saved temperament, or the default if the file holds something else.
+pub fn temperament(settings: &Settings) -> &'static str {
+    heart::TEMPERAMENTS
+        .into_iter()
+        .find(|t| *t == settings.temperament)
+        .unwrap_or(heart::TEMPERAMENTS[0])
+}
+
+fn is_fullscreen(app: &AppHandle) -> bool {
+    app.try_state::<crate::Fullscreen>()
+        .is_some_and(|f| f.0.load(Ordering::SeqCst))
 }
 
 /// Protects the memory key with the Windows data protection service (a pass-through elsewhere).
@@ -442,7 +518,7 @@ impl KeyKeeper for WindowsKeeper {
     }
 }
 
-fn memory_view(memory: &Memory, now: u64) -> MemoryView {
+fn memory_view(memory: &Memory, heart: Option<&Heart>, now: u64) -> MemoryView {
     MemoryView {
         enabled: memory.enabled(),
         saved: memory.is_saved(),
@@ -472,6 +548,16 @@ fn memory_view(memory: &Memory, now: u64) -> MemoryView {
             })
             .collect(),
         turn_count: memory.turn_count(),
+        coming: heart.map_or_else(Vec::new, |h| {
+            h.coming()
+                .iter()
+                .map(|c| ComingView {
+                    id: c.id,
+                    sentence: h.describe(c, now),
+                })
+                .collect()
+        }),
+        days_together: heart.map_or(0, Heart::days),
     }
 }
 
@@ -752,9 +838,7 @@ struct Said {
 fn announce(app: &AppHandle, event: Event) -> Result<(), tauri::Error> {
     if let Some(say) = &event.say {
         // Not over a full-screen app (a game, a presentation), unless you just asked her aloud.
-        let fullscreen = app
-            .try_state::<crate::Fullscreen>()
-            .is_some_and(|f| f.0.load(Ordering::SeqCst));
+        let fullscreen = is_fullscreen(app);
         if let Some(voice) = app.try_state::<crate::voice::Voice>() {
             let asked = voice.take_answer();
             if asked || !fullscreen {
@@ -782,6 +866,10 @@ fn run(
 ) {
     let mut ai = (services.rebuild)();
     let mut loose = Loose::default();
+    // What she would say herself, should the AI not answer.
+    let mut own_words: Option<String> = None;
+    services.apply_character(brain);
+    let mut next_heart = Instant::now() + HEART_EVERY / 4;
     services.memory.set_enabled(services.remember_setting());
     services.memory.sweep(unix_ms());
     after_memory_change(brain, &services.memory, unix_ms());
@@ -800,7 +888,8 @@ fn run(
     loop {
         let wait = brain.next_deadline_ms().saturating_sub(now_ms());
         let until_save = next_save.saturating_duration_since(Instant::now());
-        let mut wait = Duration::from_millis(wait).min(until_save);
+        let until_heart = next_heart.saturating_duration_since(Instant::now());
+        let mut wait = Duration::from_millis(wait).min(until_save).min(until_heart);
         if let Some(until_due) = services.plans.until_next(unix_ms()) {
             wait = wait.min(until_due);
         }
@@ -840,12 +929,44 @@ fn run(
             let _ = app.emit("plans-due", ());
         }
 
+        // Something of her own to say: a greeting, or how something went. Not before she has arrived.
+        if Instant::now() >= next_heart {
+            let arrived = crate::startup::is_finished(app);
+            next_heart = Instant::now()
+                + if arrived {
+                    HEART_EVERY
+                } else {
+                    HEART_EVERY / 15
+                };
+            let facts = services.memory.user_facts(unix_ms());
+            if arrived && let Some(heart) = &mut services.heart {
+                let (line, changed) = heart.tick(&heart::Now {
+                    ms: unix_ms(),
+                    idle_ms: platform_win::idle::input_idle_ms(),
+                    busy: is_fullscreen(app),
+                    name: facts.get("name").map(String::as_str),
+                    birthday: facts.get("birthday").map(String::as_str),
+                });
+                if changed {
+                    services.save_heart();
+                }
+                if let Some(line) = line {
+                    if crate::logging() {
+                        eprintln!("[engine] of her own accord: {line}");
+                    }
+                    let _ = announce(app, brain.announce(now_ms(), &line));
+                }
+            }
+        }
+
         if let Some(Command::Shutdown { reply }) = command {
             save_life(brain, &persist);
+            services.save_heart();
             let _ = reply.send(());
             return;
         }
         if let Some(Command::Mode(mode)) = command {
+            services.apply_character(brain);
             if let Some(event) = brain.set_mode(now_ms(), mode.life, mode.gravity) {
                 let _ = announce(app, event);
             }
@@ -879,6 +1000,9 @@ fn run(
             }
         } else if let Some(Command::Chat { text }) = command {
             let now = now_ms();
+            if let Some(heart) = &mut services.heart {
+                heart.talked(unix_ms());
+            }
             // A loosely worded request, or the answer to "when?", goes to the AI to be put into plain words.
             let chat_as_is = loose.pass.take().is_some_and(|passed| passed == text);
             if !chat_as_is
@@ -920,7 +1044,20 @@ fn run(
             }
             let mut asked = false;
             // Learn first, so an answer to "my name is Sam" can already use the name.
-            let learned = services.memory.learn(unix_ms(), &text);
+            let mut learned = services.memory.learn(unix_ms(), &text);
+            let mut between = Vec::new();
+            own_words = None;
+            if let Some(heart) = &mut services.heart {
+                let keep = services.memory.enabled();
+                between = heart.context(unix_ms(), keep);
+                own_words = heart.hear(&text, unix_ms(), keep);
+                // "Sam", in answer to "What should I call you?".
+                if let Some((name, line)) = heart.name_answer(&text, unix_ms()) {
+                    learned.extend(services.memory.learn(unix_ms(), &format!("Call me {name}")));
+                    own_words = Some(line);
+                }
+                services.save_heart();
+            }
             if !learned.is_empty() {
                 if crate::logging() {
                     eprintln!("[engine] learned from {text:?}: {learned:?}");
@@ -933,6 +1070,7 @@ fn run(
                     doing,
                     feelings,
                     remembered: services.memory.for_prompt(unix_ms(), PROMPT_FACTS),
+                    between,
                 };
                 match state.ai.begin(&moment, &text, now, unix_ms()) {
                     Begin::Ask(request) => {
@@ -954,7 +1092,8 @@ fn run(
                 }
             }
             if !asked {
-                answer(brain, app, &mut ai, &mut services.memory, &text, None, now);
+                let own = own_words.take();
+                answer(brain, app, &mut ai, &mut services.memory, &text, own, now);
             }
         } else if let Some(Command::Say { line }) = command {
             if crate::logging() {
@@ -1012,6 +1151,7 @@ fn run(
                 let _ = app.emit("ai-changed", ());
                 continue;
             }
+            let text = text.or(own_words.take());
             answer(brain, app, &mut ai, &mut services.memory, &user, text, now);
         } else if let Some(Command::Plans { op, reply }) = command {
             // Only looking must not say so: the plans pages look again each time they hear it, which would never end.
@@ -1024,8 +1164,10 @@ fn run(
         } else if let Some(Command::Memory { op, reply }) = command {
             let now = unix_ms();
             // Something being forgotten must not ride along in the AI's short-term conversation either.
-            if matches!(op, MemoryOp::Forget(_) | MemoryOp::ForgetAll)
-                && let Some(state) = ai.as_mut()
+            if matches!(
+                op,
+                MemoryOp::Forget(_) | MemoryOp::ForgetComing(_) | MemoryOp::ForgetAll
+            ) && let Some(state) = ai.as_mut()
             {
                 state.ai.forget_history();
             }
@@ -1045,9 +1187,19 @@ fn run(
                     }
                 },
                 MemoryOp::Forget(id) => services.memory.forget(id),
+                MemoryOp::ForgetComing(id) => {
+                    if services.heart.as_mut().is_some_and(|h| h.forget(id)) {
+                        services.save_heart();
+                    }
+                    false
+                }
                 MemoryOp::Restore(id) => services.memory.restore(id, now),
                 MemoryOp::ForgetAll => {
                     services.memory.forget_all();
+                    if let Some(heart) = &mut services.heart {
+                        heart.forget_all();
+                    }
+                    services.save_heart();
                     true
                 }
             };
@@ -1055,8 +1207,9 @@ fn run(
                 after_memory_change(brain, &services.memory, now);
                 // Unlocking makes the saved plans readable again.
                 services.plans.reload(&services.memory);
+                services.apply_character(brain);
             }
-            let mut view = memory_view(&services.memory, now);
+            let mut view = memory_view(&services.memory, services.heart.as_ref(), now);
             view.recovery_key = recovery_key;
             view.problem = problem;
             let _ = reply.send(view);

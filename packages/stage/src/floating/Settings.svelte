@@ -61,6 +61,8 @@
       talkKey: her.talkKey,
       dance: her.dance,
       graphics: her.graphics,
+      temperament: her.temperament,
+      talksFirst: her.talksFirst,
     };
     // A key another program owns is refused, so show what is still in force.
     bridge.invoke("her_set", { choices }).catch(async (error) => {
@@ -144,6 +146,19 @@
         <div class="between"><label for="size">Size</label><span class="muted">{Math.round(her.size * 100)}%</span></div>
         <input id="size" type="range" min="0.6" max="1.5" step="0.05" bind:value={her.size} onchange={apply} style:--fill="{sizeFill}%" />
       </div>
+      <Row>
+        <label class="grow" for="temperament">Personality</label>
+        <div class="value">
+          <select id="temperament" class="field" bind:value={her.temperament} onchange={apply}>
+            <option value="sweet">Sweet</option>
+            <option value="tsundere">Tsundere</option>
+            <option value="cool">Cool (kuudere)</option>
+            <option value="shy">Shy (dandere)</option>
+            <option value="lively">Lively (genki)</option>
+          </select>
+        </div>
+      </Row>
+      <Row><label class="grow" for="talksfirst">Starts conversations</label><Switch id="talksfirst" bind:checked={her.talksFirst} onchange={apply} /></Row>
       <Row><label class="grow" for="gravity">Fall to the taskbar when let go</label><Switch id="gravity" bind:checked={her.gravity} onchange={apply} /></Row>
       <Row><label class="grow" for="ontop">Always on top</label><Switch id="ontop" bind:checked={her.alwaysOnTop} onchange={apply} /></Row>
       <Row><label class="grow" for="mute">Mute voice</label><Switch id="mute" bind:checked={her.voiceMuted} onchange={apply} /></Row>

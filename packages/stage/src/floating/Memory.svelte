@@ -23,7 +23,8 @@
   const note = $derived.by(() => {
     if (!view) return "";
     if (view.locked) return "The saved memory could not be opened. It has been left untouched and nothing new is being remembered.";
-    const kept = view.turnCount === 1 ? "1 exchange kept" : `${view.turnCount} exchanges kept`;
+    const days = view.daysTogether > 1 ? `${view.daysTogether} days together. ` : "";
+    const kept = days + (view.turnCount === 1 ? "1 exchange kept" : `${view.turnCount} exchanges kept`);
     if (!view.enabled) return `Off: nothing new is recorded, and no AI is told what is remembered. ${kept} from before.`;
     if (!view.saved) return `${kept}, only until the app quits.`;
     return view.protected
@@ -123,6 +124,16 @@
         </div>
       </Card>
     {:else}
+      {#if view.coming.length}
+        <Card title="Coming up">
+          {#each view.coming as c (c.id)}
+            <Row tall>
+              <span class="grow">{c.sentence}</span>
+              <Button kind="quiet" aria-label="Forget: {c.sentence}" onclick={() => edit("forgetComing", { id: c.id })}>Forget</Button>
+            </Row>
+          {/each}
+        </Card>
+      {/if}
       <Card title="Remembered">
         {#each facts.active as f (f.id)}
           <Row tall>

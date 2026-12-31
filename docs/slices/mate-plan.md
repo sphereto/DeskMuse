@@ -46,6 +46,10 @@ Done when: a reminder set yesterday reaches you today after a restart.
 Dancing to music, your own character, graphics choices and a one-click speech download are built; see
 `m7-mate-features.md`. **Left:** a try on Windows, an installer.
 
+## M8. She knows you
+What is coming up in your life, greetings, personalities and a face that follows her words are built. Diary, daydreams and
+the assistant half are next; see `m8-heart.md`.
+
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several
 (`dance.a`, `dance.b`). Only names in `m1e-animation-clips.md` play today.

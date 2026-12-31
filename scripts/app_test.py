@@ -119,6 +119,8 @@ def main():
         "wait 3",
         "say set a 5 minute timer",
         "wait 3",
+        "say I have a math exam tomorrow",
+        "wait 3",
         "say open notepad",
         "wait 5",
     ]
@@ -187,6 +189,8 @@ def main():
         ("the talk key reached the app", "[talk] key down" in text),
     ]
     checks += [
+        ("she introduced herself", "of her own accord: [happy] Hi! I'm Koharu" in text),
+        ("she took note of an exam", "cheering for you" in low or "remember your math exam" in low),
         ("a broken character file was refused", "isn\u2019t a working vrm file" in low),
         ("another character was put on", text.count("[renderer] character: ") >= 2),
         ("a dropped animation was learned", "[renderer] clip loaded: dance.test" in text),

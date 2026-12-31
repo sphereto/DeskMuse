@@ -8,6 +8,7 @@ use overlay_core::ForegroundState;
 pub mod apps;
 pub mod autostart;
 pub mod credential;
+pub mod idle;
 pub mod mic;
 pub mod music;
 pub mod power;

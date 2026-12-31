@@ -22,6 +22,8 @@ export interface Emote {
   /** How far one hand is raised to wave, 0 to 1, and where the hand is in its swing (-1 to 1). */
   wave: number;
   swing: number;
+  /** Faces on top of `expression`: what her words feel like (see `MoodFace`), 0 to 1 each. */
+  faces?: Partial<Record<Expression, number>>;
 }
 
 export const NEUTRAL: Emote = { expression: null, weight: 0, headYaw: 0, headPitch: 0, bob: 0, wave: 0, swing: 0 };
@@ -92,3 +94,40 @@ export function emoteFor(kind: string, elapsedMs: number, durationMs: number): E
 
 /** Every kind the renderer knows how to show (the tests check the shipped profile uses only these). */
 export const KNOWN_KINDS: readonly string[] = Object.keys(RECIPES);
+
+/** What each mood of her words does to her face and head (pitch positive = chin down, yaw = turned aside). */
+const MOOD_LOOKS: Record<string, { faces: Partial<Record<Expression, number>>; pitch?: number; yaw?: number }> = {
+  happy: { faces: { happy: 0.7 }, pitch: -0.03 },
+  excited: { faces: { happy: 0.95 }, pitch: -0.08 },
+  sad: { faces: { sad: 0.8 }, pitch: 0.14 },
+  angry: { faces: { angry: 0.65 }, pitch: 0.05, yaw: 0.1 },
+  // There is no standard blush: a small smile and eyes that would rather look elsewhere.
+  shy: { faces: { relaxed: 0.45, sad: 0.2 }, pitch: 0.13, yaw: 0.2 },
+  surprised: { faces: { surprised: 0.75 }, pitch: -0.1 },
+};
+/** How fast a feeling comes to her face, and how much slower it leaves (per second). */
+const MOOD_IN = 9;
+const MOOD_OUT = 2.2;
+
+/** Lets her face follow the mood of the words she is saying, and linger a little after them. */
+export class MoodFace {
+  private readonly faces = new Map<Expression, number>();
+  private pitch = 0;
+  private yaw = 0;
+
+  /** `mood` is null while she says nothing; `free` is false when something else has her face. */
+  step(mood: string | null, free: boolean, dt: number): Pick<Emote, "headPitch" | "headYaw"> & { faces: Partial<Record<Expression, number>> } {
+    const look = free && mood ? MOOD_LOOKS[mood] : undefined;
+    const ease = (from: number, to: number) =>
+      from + (to - from) * (1 - Math.exp(-dt * (Math.abs(to) > Math.abs(from) || !free ? MOOD_IN : MOOD_OUT)));
+    const faces: Partial<Record<Expression, number>> = {};
+    for (const name of EXPRESSIONS) {
+      const now = ease(this.faces.get(name) ?? 0, look?.faces[name] ?? 0);
+      this.faces.set(name, now);
+      if (now > 0.005) faces[name] = now;
+    }
+    this.pitch = ease(this.pitch, look?.pitch ?? 0);
+    this.yaw = ease(this.yaw, look?.yaw ?? 0);
+    return { faces, headPitch: this.pitch, headYaw: this.yaw };
+  }
+}

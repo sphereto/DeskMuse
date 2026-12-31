@@ -14,6 +14,8 @@ export interface HerView {
   talkKey: string;
   dance: boolean;
   graphics: string;
+  temperament: string;
+  talksFirst: boolean;
   ownCharacter: boolean;
   speech: "ready" | "missing" | "downloading" | "unavailable";
   startWithWindows: boolean | null;
@@ -72,6 +74,8 @@ function demoBridge(): PanelBridge {
     facts: [fact(1, "Your name is Alex."), fact(2, "You live in Manila."), fact(3, "You dislike mondays.", true)],
     recent: [],
     turnCount: 12,
+    coming: [{ id: 1, sentence: "Your math exam, tomorrow." }],
+    daysTogether: 23,
     locked: false,
     protected: true,
     recoveryKey: null,
@@ -102,6 +106,8 @@ function demoBridge(): PanelBridge {
     talkKey: "ctrl+alt+space",
     dance: true,
     graphics: "auto",
+    temperament: "sweet",
+    talksFirst: true,
     ownCharacter: true,
     speech: "missing",
     startWithWindows: false,

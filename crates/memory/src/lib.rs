@@ -579,6 +579,12 @@ impl Memory {
         &self.data.turns[start..]
     }
 
+    /// The oldest thing she remembers.
+    pub fn known_since(&self) -> Option<u64> {
+        let facts = self.data.facts.iter().map(|f| f.first_ms);
+        facts.chain(self.data.turns.iter().map(|t| t.at_ms)).min()
+    }
+
     pub fn turn_count(&self) -> usize {
         self.data.turns.len()
     }

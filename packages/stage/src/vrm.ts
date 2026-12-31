@@ -304,6 +304,9 @@ export class VrmCharacter implements Character {
     this.root.worldToLocal(this.lookAtTarget.position);
     expressionManager?.setValue("blink", input.blink);
     expressionManager?.setValue("aa", input.mouth);
+    const faces = emote.faces ?? {};
+    // The other faces make room, or a smile over a scowl would look like neither.
+    const room = 1 - Math.min(1, Object.values(faces).reduce((sum, weight) => sum + weight, 0));
     for (const name of EXPRESSIONS) {
       // VRM 0.x has no standard "surprised" face; models that have one carry it as a custom "Surprised".
       const custom = name.charAt(0).toUpperCase() + name.slice(1);
@@ -311,7 +314,7 @@ export class VrmCharacter implements Character {
       const reacting = name === emote.expression ? emote.weight : 0;
       // An idle smile shows only as far as no reaction is using the face.
       const smile = name === "relaxed" && !emote.expression ? idle.smile : 0;
-      expressionManager?.setValue(own, reacting + smile);
+      expressionManager?.setValue(own, (reacting + smile) * room + (faces[name] ?? 0));
     }
 
     // Advance physics in small steps. One long step (a slow render tier, a stalled frame) makes spring bones

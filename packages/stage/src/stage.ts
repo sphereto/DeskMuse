@@ -11,7 +11,7 @@ import { CLIP_SLOTS, ClipBlender, FADE_S, ReactionTail, wantedClip, type ClipSlo
 import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
 import { Dancer, seated, withDance } from "./dance";
 import { DialogueSystem, createBlip } from "@companion/dialogue";
-import { NEUTRAL, emoteFor } from "./reactions";
+import { MoodFace, NEUTRAL, emoteFor } from "./reactions";
 import { Mouth } from "./mouth";
 import { PRESETS, TierGovernor, resolveQuality, type Quality, type Tier } from "./presets";
 
@@ -112,6 +112,7 @@ export class Stage {
   private readonly clicks = new DoubleClick();
   private readonly idle = new IdleDirector();
   private readonly dancer = new Dancer();
+  private readonly moodFace = new MoodFace();
   private quality: Quality;
   private readonly clipBlender = new ClipBlender({
     count: (slot) => this.character?.clipCount(slot) ?? 0,
@@ -506,7 +507,11 @@ export class Stage {
     const settled = !this.drag?.active && pose?.mode === "free" ? pose.settle : null;
     const floorSit = this.floorSit.step(settled ? 1 : 0, dt, 6);
     const slump = this.slump.step(settled === "sleep" ? 1 : 0, dt, 3);
-    const mood = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
+    let mood = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
+    // Her face goes with her words, unless a reaction such as a poke has a face of its own.
+    const answering = !pose?.react || pose.react.kind === "talk" || pose.react.kind === "alert";
+    const words = this.moodFace.step(this.dialogue.mood, answering && !this.drag?.active, dt);
+    mood = { ...mood, faces: words.faces, headPitch: mood.headPitch + words.headPitch, headYaw: mood.headYaw + words.headYaw };
     // What she does about her own words: a glance as they drop, a small start at a sharp line.
     // Anything else that wants her body (a drag, a poke) comes first.
     const spoken = !this.drag?.active && !pose?.react ? this.dialogue.reaction : null;

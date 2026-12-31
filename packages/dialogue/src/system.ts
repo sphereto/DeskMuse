@@ -333,6 +333,14 @@ export class DialogueSystem {
     return this.speeches.length > 0 || this.blocks.length > 0 || this.fallen.some((f) => !f.body.resting || f.fading !== null || !lands(f.style));
   }
 
+  /** The mood of the words she is saying or has just said, or null once they are dropping. */
+  get mood(): Mood | null {
+    const block = this.blocks.find((b) => b.dropping === null);
+    if (!block) return null;
+    const { moods, reveal } = block.speech;
+    return moods[Math.min(Math.max(reveal.count - 1, 0), moods.length - 1)] ?? null;
+  }
+
   /** The text still standing, or null. */
   get text(): string | null {
     const shown = this.blocks.map((b) => b.words.map((w) => w.letters.map((l) => l.char).join("")).join(" "));

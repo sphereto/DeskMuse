@@ -46,6 +46,10 @@ pub struct Settings {
     pub dance: bool,
     /// How much work drawing her may be; one of [`GRAPHICS`]. Read it with [`Settings::graphics`].
     pub graphics: String,
+    /// How she is with the user; one of `heart::TEMPERAMENTS`.
+    pub temperament: String,
+    /// She greets the user and asks how things went.
+    pub talks_first: bool,
 }
 
 /// The graphics choices, the default first. "auto" is "medium", drawn less often while on battery.
@@ -77,6 +81,8 @@ impl Default for Settings {
             talk_key: TALK_KEYS[0].into(),
             dance: true,
             graphics: GRAPHICS[0].into(),
+            temperament: "sweet".into(),
+            talks_first: true,
         }
     }
 }
@@ -159,6 +165,8 @@ impl Settings {
         self.talk_key = stored.talk_key.clone();
         self.dance = stored.dance;
         self.graphics = stored.graphics.clone();
+        self.temperament = stored.temperament.clone();
+        self.talks_first = stored.talks_first;
     }
 
     /// Checks the whole combination as if it were being started, returning the reason it would not work.
@@ -333,6 +341,8 @@ mod tests {
             always_on_top: false,
             dance: false,
             graphics: "high".into(),
+            temperament: "cool".into(),
+            talks_first: false,
             ..Settings::default()
         };
         let mut from_form = anthropic();

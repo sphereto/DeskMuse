@@ -22,6 +22,9 @@ export interface MemoryView {
   facts: FactView[];
   recent: TurnView[];
   turnCount: number;
+  /** Things ahead in the user's life that she will ask about. */
+  coming: { id: number; sentence: string }[];
+  daysTogether: number;
   /** There is a saved memory that could not be opened. */
   locked: boolean;
   /** Whether the key on disk is protected (Windows only). */

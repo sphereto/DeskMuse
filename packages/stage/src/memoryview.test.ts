@@ -17,6 +17,8 @@ const view = (over: Partial<MemoryView> = {}): MemoryView => ({
   facts: [],
   recent: [],
   turnCount: 0,
+  coming: [],
+  daysTogether: 0,
   locked: false,
   protected: true,
   recoveryKey: null,

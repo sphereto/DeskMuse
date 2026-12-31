@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KNOWN_KINDS, NEUTRAL, emoteFor, envelope } from "./reactions";
+import { KNOWN_KINDS, MoodFace, NEUTRAL, emoteFor, envelope } from "./reactions";
 import { PatDetector } from "./pat";
 import { poseAt } from "./locomotion";
 import { readFileSync } from "node:fs";
@@ -25,6 +25,36 @@ describe("envelope", () => {
     expect(early).toBeGreaterThan(0);
     expect(early).toBeLessThan(1);
     expect(envelope(1.8, 2, 0.2, 0.4)).toBeLessThan(1);
+  });
+});
+
+describe("MoodFace", () => {
+  const after = (face: MoodFace, mood: string | null, free: boolean, seconds: number) => {
+    let look = face.step(mood, free, 0);
+    for (let t = 0; t < seconds; t += 1 / 60) look = face.step(mood, free, 1 / 60);
+    return look;
+  };
+
+  it("follows her words, lingers, and lets go", () => {
+    const face = new MoodFace();
+    expect(after(face, "happy", true, 1).faces.happy).toBeGreaterThan(0.6);
+    expect(after(face, null, true, 0.2).faces.happy).toBeGreaterThan(0.3);
+    expect(after(face, null, true, 4).faces).toEqual({});
+    expect(after(face, "neutral", true, 1).faces).toEqual({});
+  });
+
+  it("crosses from one mood to the next", () => {
+    const face = new MoodFace();
+    after(face, "excited", true, 1);
+    const sad = after(face, "sad", true, 3);
+    expect(sad.faces.sad).toBeGreaterThan(0.7);
+    expect(sad.faces.happy ?? 0).toBeLessThan(0.02);
+  });
+
+  it("gives way at once to a reaction", () => {
+    const face = new MoodFace();
+    after(face, "happy", true, 1);
+    expect(after(face, "happy", false, 0.4).faces.happy ?? 0).toBeLessThan(0.05);
   });
 });
 

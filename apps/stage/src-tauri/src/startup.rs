@@ -139,7 +139,7 @@ fn open_intro(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn is_finished(app: &AppHandle) -> bool {
+pub fn is_finished(app: &AppHandle) -> bool {
     *app.state::<Startup>()
         .finished
         .lock()
