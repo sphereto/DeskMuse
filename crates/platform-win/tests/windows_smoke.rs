@@ -23,3 +23,12 @@ fn apps_are_listed() {
             .any(|app| app.name == "Notepad" && app.target.is_file())
     );
 }
+
+#[test]
+#[ignore = "asks this machine's media players and speakers"]
+fn music_and_power_can_be_asked_about() {
+    let mut music = platform_win::music::Music::new();
+    // Nothing plays on a CI machine, and it may have no speakers; asking must still be harmless.
+    println!("playing: {}, level: {}", music.playing(), music.level());
+    println!("on battery: {}", platform_win::power::on_battery());
+}

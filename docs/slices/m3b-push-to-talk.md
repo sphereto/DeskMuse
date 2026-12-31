@@ -5,12 +5,9 @@ type-checked for Windows. Not run on Windows, so no real speech has been recogni
 
 ## Set up (once)
 
-1. Run the app once. It makes a `speech` folder: `%APPDATA%\dev.companion.stage\speech`. If it is not there, press
-   the mic button and the message gives the exact path.
-2. Download `whisper-bin-x64.zip` from <https://github.com/ggml-org/whisper.cpp/releases/tag/v1.9.2>
-   (newer releases may not include this file).
-3. Copy `whisper-cli.exe` **and the DLL files beside it** into the `speech` folder.
-4. Download `ggml-base.en.bin` (about 140 MB) from <https://huggingface.co/ggerganov/whisper.cpp> into it too.
+Settings → Speech recognition → **Download** (about 150 MB, from GitHub and Hugging Face; see ADR-0040). By hand, put
+`whisper-cli.exe` with its DLL files (`whisper-bin-x64.zip`, whisper.cpp v1.9.2) and `ggml-base.en.bin` in
+`%APPDATA%\dev.companion.stage\speech`.
 
 ## How to use it
 
@@ -22,7 +19,7 @@ sent like a typed message. One recording is at most 30 seconds. She stops talkin
 - Say `remind me in two minutes to stretch`: the words appear, and she confirms the reminder.
 - Hold, say nothing, let go: nothing is sent.
 - Close the chat window while holding: the Windows microphone icon goes away.
-- Before setting up the folder: the button explains what is missing.
+- Before setting up the folder: the button says where to download them.
 
 ## Privacy
 
@@ -38,4 +35,4 @@ there: anything with that name is run.
 
 ## Not built yet
 
-The panic hotkey and wake word of ADR-0020, and downloading the files from inside the app.
+The panic hotkey and wake word of ADR-0020.

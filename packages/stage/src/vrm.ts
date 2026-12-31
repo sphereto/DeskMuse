@@ -5,6 +5,7 @@ import type { BodySegment, Character, CharacterInput } from "./character";
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, type VRMAnimation } from "@pixiv/three-vrm-animation";
 import { LOOPING, type ClipLayer, type ClipSlot } from "./clips";
 import { TARGET_HEIGHT_M } from "./character";
+import type { DanceLimbs } from "./dance";
 import { EXPRESSIONS } from "./reactions";
 import { handPose } from "./hands";
 import { stance } from "./stance";
@@ -82,7 +83,7 @@ interface BoneClip {
 }
 
 export class VrmCharacter implements Character {
-  private readonly clips = new Map<ClipSlot, BoneClip>();
+  private readonly clips = new Map<ClipSlot, BoneClip[]>();
   readonly root = new THREE.Group();
   readonly label: string;
   private readonly lookAtTarget = new THREE.Object3D();
@@ -136,11 +137,21 @@ export class VrmCharacter implements Character {
     return new VrmCharacter(vrm, `VRM ${meta.metaVersion ?? "?"}: ${name}`);
   }
 
-  clipSeconds(slot: ClipSlot): number | null {
-    return this.clips.get(slot)?.seconds ?? null;
+  clipCount(slot: ClipSlot): number {
+    return this.clips.get(slot)?.length ?? 0;
   }
 
-  async addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<void> {
+  clipSeconds(slot: ClipSlot, variant = 0): number | null {
+    return this.clips.get(slot)?.[variant]?.seconds ?? null;
+  }
+
+  clearClips(): void {
+    // Bones only a clip moved go back to rest first, because nothing else would put them back.
+    this.resetUnposed();
+    this.clips.clear();
+  }
+
+  async addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<number> {
     const loader = new GLTFLoader();
     loader.register((parser) => new VRMAnimationLoaderPlugin(parser));
     const gltf = await loader.parseAsync(buffer, "");
@@ -172,7 +183,9 @@ export class VrmCharacter implements Character {
       else if (property === "position" && name === "hips") bones.hips = { node, at };
     }
     if (bones.turns.length === 0) throw new Error("the clip moves none of her bones");
-    this.clips.set(slot, bones);
+    const clips = this.clips.get(slot) ?? [];
+    this.clips.set(slot, clips);
+    return clips.push(bones) - 1;
   }
 
   /** Blends the clips over the pose just made. Bones a clip does not mention are left as they are. */
@@ -181,7 +194,7 @@ export class VrmCharacter implements Character {
     const look = new THREE.Quaternion();
     const spot = new THREE.Vector3();
     for (const layer of layers) {
-      const clip = this.clips.get(layer.slot);
+      const clip = this.clips.get(layer.slot)?.[layer.variant];
       if (!clip) continue;
       const time = LOOPING.has(layer.slot) && clip.seconds > 0 ? layer.time % clip.seconds : Math.min(layer.time, clip.seconds);
       for (const { node, name, at } of clip.turns) {
@@ -280,6 +293,7 @@ export class VrmCharacter implements Character {
     const chest = humanoid.getNormalizedBoneNode("chest") ?? spine;
     if (chest) chest.rotation.x = -input.breath * 0.015 + idle.chestPitch + (chest === spine ? SLUMP_SPINE * slump : 0);
 
+    if (input.dance) this.applyDance(input.dance);
     if (input.hold) this.applyHold(input.hold.weight, input.hold.gap);
     if (this.mirror === -1) this.mirrorPose();
     // Every bone is set from the code pose first, so a clip that ends or fades leaves nothing behind.
@@ -307,9 +321,28 @@ export class VrmCharacter implements Character {
     for (let i = 0; i < steps; i++) this.vrm.update(elapsed / steps);
   }
 
+  /** Adds dancing to the pose made so far: bent knees with the feet staying put, and arms. */
+  private applyDance(dance: DanceLimbs): void {
+    const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
+    for (const [side, m, arm, elbow] of [
+      ["left", 1, dance.leftArm, dance.leftElbow],
+      ["right", -1, dance.rightArm, dance.rightElbow],
+    ] as const) {
+      const [thigh, shin, foot] = [bone(`${side}UpperLeg`), bone(`${side}LowerLeg`), bone(`${side}Foot`)];
+      if (thigh) thigh.rotation.x -= dance.knees;
+      if (shin) shin.rotation.x += 2 * dance.knees;
+      if (foot) foot.rotation.x -= dance.knees;
+      const [upper, lower] = [bone(`${side}UpperArm`), bone(`${side}LowerArm`)];
+      if (upper) upper.rotation.z += m * arm;
+      if (lower) lower.rotation.y -= m * elbow;
+    }
+    const hips = bone("hips");
+    if (hips) hips.position.y -= (LEG_LENGTH_M * (1 - Math.cos(dance.knees))) / this.scale;
+  }
+
   /** Returns the bones only clips move to rest. Without this they would stay where the last clip left them. */
   private resetUnposed(): void {
-    for (const clip of this.clips.values()) {
+    for (const clip of [...this.clips.values()].flat()) {
       for (const { node, name } of clip.turns) if (!POSED.has(name)) node.quaternion.identity();
       if (clip.hips && this.hipsRest) clip.hips.node.position.z = 0;
     }

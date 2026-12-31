@@ -13,14 +13,17 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod character;
 mod clips;
 mod engine;
 mod floating;
 mod listen;
+mod music;
 mod perception;
 mod plans;
 mod quick;
 mod selftest;
+mod speech_setup;
 mod squeeze;
 mod startup;
 mod talk_key;
@@ -34,7 +37,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-use tauri::ipc::Response;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{
@@ -324,12 +326,18 @@ struct HerView {
     voice_muted: bool,
     weather_city: String,
     talk_key: &'static str,
+    dance: bool,
+    graphics: &'static str,
+    /// She wears a model the user gave her.
+    own_character: bool,
+    /// See [`speech_setup::state`].
+    speech: &'static str,
     /// `None` where "start with Windows" does not exist.
     start_with_windows: Option<bool>,
     can_save: bool,
     /// Where animation clips go, and which slots have one.
     clips_folder: Option<String>,
-    clips: Vec<&'static str>,
+    clips: Vec<String>,
 }
 
 /// The same choices coming back from the panel.
@@ -343,6 +351,9 @@ struct HerChoices {
     voice_muted: bool,
     weather_city: String,
     talk_key: String,
+    /// The old chat page does not know these two, so leaving them out changes nothing.
+    dance: Option<bool>,
+    graphics: Option<String>,
 }
 
 /// A full-screen app is in front.
@@ -350,6 +361,28 @@ struct Fullscreen(AtomicBool);
 
 /// Whether the Stage stays in front. Shared with the cursor thread, which re-asserts it.
 struct OnTop(AtomicBool);
+
+/// The graphics choice in the settings, shared with the cursor thread, which tells the renderer when it (or the power
+/// cable) changes.
+struct Graphics(Mutex<&'static str>);
+
+/// The preset to draw with right now.
+fn graphics_now(app: &AppHandle) -> String {
+    if let Ok(forced) = std::env::var("COMPANION_QUALITY") {
+        return forced;
+    }
+    let choice = *app
+        .state::<Graphics>()
+        .0
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    match choice {
+        "auto" if platform_win::power::on_battery() => "saver",
+        "auto" => "medium",
+        chosen => chosen,
+    }
+    .into()
+}
 
 /// The tray's "Mute voice" tick, kept so the settings panel can update it.
 struct MuteItem(CheckMenuItem<tauri::Wry>);
@@ -378,6 +411,10 @@ fn her_get(app: AppHandle) -> HerView {
         life_simulation: settings.life_simulation,
         size: settings.size(),
         talk_key: settings.talk_key(),
+        dance: settings.dance,
+        graphics: settings.graphics(),
+        own_character: character::is_own(&app),
+        speech: speech_setup::state(&app),
         always_on_top: settings.always_on_top,
         voice_muted: settings.voice_muted,
         weather_city: settings.weather_city,
@@ -408,6 +445,9 @@ fn her_set(
     settings.weather_city = choices.weather_city.trim().chars().take(80).collect();
     settings.talk_key = choices.talk_key;
     settings.talk_key = settings.talk_key().into();
+    settings.dance = choices.dance.unwrap_or(settings.dance);
+    settings.graphics = choices.graphics.unwrap_or(settings.graphics);
+    settings.graphics = settings.graphics().into();
     // Before saving, so a key another program owns is never saved.
     if settings.talk_key() != old_key {
         talk_key::change(&app, old_key, settings.talk_key())?;
@@ -418,6 +458,13 @@ fn her_set(
             .map_err(|e| format!("could not save: {e}"))?;
     }
     apply_mute(&app, settings.voice_muted);
+    app.state::<music::Dance>()
+        .0
+        .store(settings.dance, Ordering::SeqCst);
+    *app.state::<Graphics>()
+        .0
+        .lock()
+        .unwrap_or_else(|p| p.into_inner()) = settings.graphics();
     app.state::<OnTop>()
         .0
         .store(settings.always_on_top, Ordering::SeqCst);
@@ -517,7 +564,7 @@ fn ai_status(engine: State<'_, engine::EngineHandle>) -> Result<engine::AiView, 
 struct RendererOptions {
     floor_margin_px: f64,
     debug: bool,
-    quality: Option<String>,
+    quality: String,
     size: f64,
 }
 
@@ -528,7 +575,7 @@ fn renderer_options(app: AppHandle) -> RendererOptions {
         size: saved_settings(&app).size(),
         floor_margin_px: FLOOR_MARGIN_PX,
         debug: std::env::var_os("COMPANION_DEBUG").is_some(),
-        quality: std::env::var("COMPANION_QUALITY").ok(),
+        quality: graphics_now(&app),
     }
 }
 
@@ -543,38 +590,6 @@ fn renderer_log(app: AppHandle, message: String) {
         startup::step(&app, 80, "Getting her ready…");
     }
     eprintln!("[renderer] {message}");
-}
-
-/// Reads the development model from `assets-local/model.vrm` (or `COMPANION_MODEL`) as raw bytes.
-/// The renderer falls back to a placeholder figure when this fails.
-#[tauri::command]
-fn read_dev_model() -> Result<Response, String> {
-    // Your own model wins; otherwise the free one that comes with her.
-    let Some(path) = find_dev_model() else {
-        return Ok(Response::new(DEFAULT_MODEL.to_vec()));
-    };
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(Response::new(bytes))
-}
-
-/// See docs/measurements/asset-ledger.md for where it is from and what its license allows.
-const DEFAULT_MODEL: &[u8] = include_bytes!("../../../../characters/koharu/model.vrm");
-
-fn find_dev_model() -> Option<PathBuf> {
-    if let Ok(explicit) = std::env::var("COMPANION_MODEL") {
-        return Some(PathBuf::from(explicit));
-    }
-    // Walk up from the working directory and from the executable until `assets-local/model.vrm` appears.
-    let starts = [std::env::current_dir().ok(), std::env::current_exe().ok()];
-    for start in starts.into_iter().flatten() {
-        for dir in start.ancestors() {
-            let candidate = dir.join("assets-local").join("model.vrm");
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
 }
 
 // ---- window setup ------------------------------------------------------------------------------------
@@ -758,6 +773,7 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
     let mut last_emit = Instant::now();
     let mut last_sent: Option<(f64, f64)> = None;
     let mut hidden = false;
+    let mut graphics = graphics_now(window.app_handle());
     let mut click_through_initialized = false;
 
     while alive.load(Ordering::SeqCst) {
@@ -767,6 +783,11 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
         if now.duration_since(last_slow_check) >= Duration::from_secs(1) {
             last_slow_check = now;
             geometry = read_geometry(&window);
+            let wanted = graphics_now(window.app_handle());
+            if wanted != graphics {
+                let _ = window.emit("graphics", &wanted);
+                graphics = wanted;
+            }
             let hide = should_hide(platform_win::foreground_state());
             if hide != hidden {
                 hidden = hide;
@@ -845,12 +866,24 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
 }
 
 /// Looks at what was dropped on her and has her say what it is.
-fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
+pub(crate) fn dropped(app: &AppHandle, paths: Vec<PathBuf>) {
     let id = app.state::<quick::LastPicture>().set(&paths);
     squeeze::close(app);
     let app = app.clone();
     // Counting a big folder takes a moment, which the window must not wait for.
     thread::spawn(move || {
+        if let [only] = paths.as_slice()
+            && character::suits(only)
+        {
+            let line = character::use_file(&app, only);
+            let _ = app.state::<engine::EngineHandle>().say(line);
+            return;
+        }
+        if !paths.is_empty() && paths.iter().all(|path| clips::suits(path)) {
+            let line = clips::use_files(&app, &paths);
+            let _ = app.state::<engine::EngineHandle>().say(line);
+            return;
+        }
         // One JPEG gets the choice of how small; anything else gets a line about what it is.
         if let [only] = paths.as_slice()
             && squeeze::suits(only)
@@ -901,6 +934,7 @@ fn main() {
         .manage(listen::Listening::default())
         // Closing the chat window must never leave the microphone open.
         .manage(quick::LastPicture::default())
+        .manage(speech_setup::Download::default())
         .on_window_event(|window, event| {
             // She turns sky blue while something is held over her.
             if window.label() == STAGE
@@ -929,7 +963,11 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             set_hit_shapes,
             stage_ready,
-            read_dev_model,
+            character::read_model,
+            character::character_failed,
+            character::character_reset,
+            speech_setup::speech_install,
+            speech_setup::speech_install_stop,
             renderer_log,
             renderer_options,
             engine_attach,
@@ -954,6 +992,7 @@ fn main() {
             plans_edit,
             clips::list_animations,
             clips::read_animation,
+            clips::clip_failed,
             memory_get,
             memory_edit,
             memory_set_enabled,
@@ -990,7 +1029,10 @@ fn main() {
                     }
                 });
             });
-            app.manage(OnTop(AtomicBool::new(saved_settings(handle).always_on_top)));
+            let saved = saved_settings(handle);
+            app.manage(OnTop(AtomicBool::new(saved.always_on_top)));
+            app.manage(music::Dance(AtomicBool::new(saved.dance)));
+            app.manage(Graphics(Mutex::new(saved.graphics())));
             // Made at once, so there is somewhere to drop clips.
             if let Some(dir) = clips::folder(handle)
                 && let Err(e) = std::fs::create_dir_all(&dir)
@@ -1010,6 +1052,7 @@ fn main() {
             }
             open_stage(handle)?;
             startup::begin(handle)?;
+            music::spawn(handle);
             talk_key::register(handle, saved_settings(handle).talk_key())?;
             if let Err(e) = add_tray(handle) {
                 eprintln!("warning: no tray icon, use Task Manager or COMPANION_AUTOQUIT_SECS to exit: {e}");

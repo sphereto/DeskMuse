@@ -2,6 +2,7 @@
 // (development and tests). The rest of the code only talks to this interface.
 
 import { CLIP_SLOTS, type ClipSlot } from "./clips";
+import type { MusicState } from "./dance";
 import type { Shape } from "./hitmap";
 import type { SqueezeDone, SqueezeOffer } from "./squeeze";
 import type { BodyEvent, BodyView, Directive, EngineEvent, Floor, Perch } from "./locomotion";
@@ -22,6 +23,12 @@ export interface RendererOptions {
   idlePreview?: string | null;
 }
 
+export interface ClipFile {
+  slot: ClipSlot;
+  /** The file name without its ending: the slot, or the slot and a name of its own ("dance.salsa"). */
+  name: string;
+}
+
 export interface Host {
   readonly kind: "tauri" | "browser";
   /** Cursor position in CSS pixels from the window's top-left, even while clicks fall through. */
@@ -36,12 +43,24 @@ export interface Host {
   options(): Promise<RendererOptions>;
   /** Sends a line to the terminal that started the app (the Stage window has no visible console). */
   log(message: string): void;
-  /** Raw bytes of the development model, or null when there is none. */
+  /** Raw bytes of the model she wears, or null when there is none. */
   loadModel(): Promise<ArrayBuffer | null>;
-  /** The slots the user has put an animation clip in. */
-  listClips(): Promise<ClipSlot[]>;
+  /** The user gave her another model: load it again. */
+  onCharacter(callback: () => void): void;
+  /** That model cannot be shown. Resolves to true when there is another one to load instead. */
+  characterFailed(reason: string): Promise<boolean>;
+  /** Music started, stopped, or its beat moved. */
+  onMusic(callback: (music: MusicState) => void): void;
+  /** Another graphics preset is wanted (a new choice, or the power cable). */
+  onGraphics(callback: (quality: string) => void): void;
+  /** The animation clips there are. */
+  listClips(): Promise<ClipFile[]>;
   /** The bytes of one of those clips. */
-  loadClip(slot: ClipSlot): Promise<ArrayBuffer>;
+  loadClip(name: string): Promise<ArrayBuffer>;
+  /** Clips were added. `name` is the one to show now. */
+  onClips(callback: (name: string) => void): void;
+  /** The clip just added cannot be used. */
+  clipFailed(name: string, reason: string): void;
   /** Tells the engine how much floor there is and learns where she is. Null when there is no engine to ask. */
   engineAttach(floor: Floor): Promise<BodyView | null>;
   /** Called whenever the engine starts a new activity. */
@@ -100,20 +119,38 @@ async function createTauriHost(): Promise<Host> {
     },
     async loadModel() {
       try {
-        return await invoke<ArrayBuffer>("read_dev_model");
+        return await invoke<ArrayBuffer>("read_model");
       } catch {
         return null; // no model on disk: the placeholder figure is used
       }
     },
+    onCharacter(callback) {
+      void listen("character-changed", () => callback());
+    },
+    async characterFailed(reason) {
+      return invoke<boolean>("character_failed", { reason });
+    },
+    onMusic(callback) {
+      void listen<MusicState>("music", (event) => callback(event.payload));
+    },
+    onGraphics(callback) {
+      void listen<string>("graphics", (event) => callback(event.payload));
+    },
     async listClips() {
       try {
-        return await invoke<ClipSlot[]>("list_animations");
+        return await invoke<ClipFile[]>("list_animations");
       } catch {
         return [];
       }
     },
-    async loadClip(slot) {
-      return invoke<ArrayBuffer>("read_animation", { slot });
+    async loadClip(name) {
+      return invoke<ArrayBuffer>("read_animation", { name });
+    },
+    onClips(callback) {
+      void listen<string>("clips-changed", (event) => callback(event.payload));
+    },
+    clipFailed(name, reason) {
+      void invoke("clip_failed", { name, reason });
     },
     async engineAttach(floor) {
       try {
@@ -212,16 +249,33 @@ function createBrowserHost(): Host {
       const response = await fetch(url);
       return response.ok ? response.arrayBuffer() : null;
     },
-    // `?clips=idle.stand,reaction.poke` loads `<slot>.vrma` files from beside the page.
+    onCharacter() {},
+    characterFailed: async () => false,
+    // `?music=120` pretends music at 120 beats a minute is playing; `?music=none` music without a beat.
+    onMusic(callback) {
+      const music = params.get("music");
+      if (!music) return;
+      const bpm = Number(music) || null;
+      const report = (): void => callback({ playing: true, bpm, sinceBeatMs: bpm ? performance.now() % (60_000 / bpm) : 0 });
+      report();
+      window.setInterval(report, 1000);
+    },
+    onGraphics() {},
+    // `?clips=idle.stand,dance.salsa` loads `<name>.vrma` files from beside the page.
     async listClips() {
       const names = (params.get("clips") ?? "").split(",");
-      return CLIP_SLOTS.filter((slot) => names.includes(slot));
+      return names.flatMap((name) => {
+        const slot = CLIP_SLOTS.find((s) => name === s || name.startsWith(`${s}.`));
+        return slot ? [{ slot, name }] : [];
+      });
     },
-    async loadClip(slot) {
-      const response = await fetch(`${slot}.vrma`);
-      if (!response.ok) throw new Error(`no file for ${slot}`);
+    async loadClip(name) {
+      const response = await fetch(`${name}.vrma`);
+      if (!response.ok) throw new Error(`no file for ${name}`);
       return response.arrayBuffer();
     },
+    onClips() {},
+    clipFailed() {},
     // A browser tab has no engine. `?walk=1` plays a back-and-forth walk so the animation can be looked at;
     // `?demo=rest|sleep|react-<kind>` shows her resting or reacting (the reaction is frozen part-way through);
     // `?demo=hide|peek` (left edge) or `?demo=hideRight|peekRight` shows her hiding; without any of these she just

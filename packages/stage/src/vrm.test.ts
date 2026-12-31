@@ -265,7 +265,7 @@ describe("VrmCharacter clips", () => {
       walk: { blend: 0, phase: 0 },
       sit: 0,
       ...CALM,
-      clips: weight > 0 ? [{ slot: "idle.stand", time: 0.5, weight }] : [],
+      clips: weight > 0 ? [{ slot: "idle.stand", variant: 0, time: 0.5, weight }] : [],
     });
   const shipped = () => {
     vi.stubGlobal("self", globalThis); // the texture loader looks for it
@@ -288,6 +288,8 @@ describe("VrmCharacter clips", () => {
       expect(character.clipSeconds("idle.stand")).toBeNull();
       await character.addClip("idle.stand", sampleVrma());
       expect(character.clipSeconds("idle.stand")).toBeCloseTo(1);
+      expect(await character.addClip("idle.stand", sampleVrma())).toBe(1);
+      expect(character.clipCount("idle.stand")).toBe(2);
       still(character, 0);
       const down = handHeight(character);
       still(character, 1);

@@ -1,6 +1,7 @@
 import type * as THREE from "three";
 import type { ClipLayer, ClipSlot } from "./clips";
 import type { IdlePose } from "./idle";
+import type { DanceLimbs } from "./dance";
 import type { Emote } from "./reactions";
 
 /** What the stage tells a character every frame. */
@@ -31,6 +32,8 @@ export interface CharacterInput {
   emote: Emote;
   /** Small movements while nothing else is going on. */
   idle: IdlePose;
+  /** What dancing adds beyond `idle`, already eased. */
+  dance?: DanceLimbs;
   /** Holding a picture between her hands: how much this takes over her arms, and how close they are. */
   hold?: { weight: number; gap: number };
   /** Animation clips to lay over the pose made in code. */
@@ -63,10 +66,12 @@ export interface Character {
   /** World position of the head, used as the gaze origin. */
   headPosition(target: THREE.Vector3): THREE.Vector3;
   update(input: CharacterInput): void;
-  /** Reads a .vrma file into a slot. Throws if it cannot be used. */
-  addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<void>;
-  /** How long the clip in a slot lasts, or null when the slot is empty. */
-  clipSeconds(slot: ClipSlot): number | null;
+  /** Adds a .vrma file to a slot and returns its number there, from 0. Throws if it cannot be used. */
+  addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<number>;
+  clearClips(): void;
+  clipCount(slot: ClipSlot): number;
+  /** How long one of a slot's clips lasts, or null when there is no such clip. */
+  clipSeconds(slot: ClipSlot, variant?: number): number | null;
   /** Forget physics history. Call after moving the character, or hair and cloth would be flung to catch up. */
   resetPhysics(): void;
   segments(): BodySegment[];

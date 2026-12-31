@@ -12,6 +12,10 @@ export interface HerView {
   voiceMuted: boolean;
   weatherCity: string;
   talkKey: string;
+  dance: boolean;
+  graphics: string;
+  ownCharacter: boolean;
+  speech: "ready" | "missing" | "downloading" | "unavailable";
   startWithWindows: boolean | null;
   canSave: boolean;
   clipsFolder: string | null;
@@ -96,6 +100,10 @@ function demoBridge(): PanelBridge {
     voiceMuted: false,
     weatherCity: "Manila, Philippines",
     talkKey: "ctrl+alt+space",
+    dance: true,
+    graphics: "auto",
+    ownCharacter: true,
+    speech: "missing",
     startWithWindows: false,
     canSave: true,
     clipsFolder: "(your data folder)\\animations",

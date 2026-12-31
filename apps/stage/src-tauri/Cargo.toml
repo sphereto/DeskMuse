@@ -26,6 +26,7 @@ egress = { path = "../../../crates/egress" }
 voice = { path = "../../../crates/voice" }
 shrink = { path = "../../../crates/shrink" }
 tauri-plugin-global-shortcut = "2"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints.rust]
 unsafe_code = "deny"

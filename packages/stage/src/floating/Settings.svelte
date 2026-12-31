@@ -15,6 +15,8 @@
   let ai = $state.raw<SettingsView | null>(null);
   let form = $state<FormValues>({ provider: "off", model: "", baseUrl: "", cap: "", priceIn: "", priceOut: "" });
   let key = $state("");
+  let speechPercent = $state(0);
+  let speechMessage = $state("");
   let menuStyle = $state<Style>(loadStyle());
   let herMessage = $state("");
   let aiMessage = $state("");
@@ -57,12 +59,38 @@
       voiceMuted: her.voiceMuted,
       weatherCity: her.weatherCity,
       talkKey: her.talkKey,
+      dance: her.dance,
+      graphics: her.graphics,
     };
     // A key another program owns is refused, so show what is still in force.
     bridge.invoke("her_set", { choices }).catch(async (error) => {
       await loadHer();
       herFail(error);
     });
+  }
+
+  async function resetCharacter(): Promise<void> {
+    try {
+      await bridge.invoke("character_reset");
+      await loadHer();
+    } catch (error) {
+      herFail(error);
+    }
+  }
+
+  async function getSpeech(): Promise<void> {
+    if (!her) return;
+    her.speech = "downloading";
+    speechPercent = 0;
+    speechMessage = "";
+    let problem = "";
+    try {
+      await bridge.invoke("speech_install");
+    } catch (error) {
+      if (String(error) !== "stopped") problem = `The download did not work: ${String(error)}. You can try again.`;
+    }
+    await loadHer().catch(herFail);
+    speechMessage = problem;
   }
 
   function setAutostart(input: HTMLInputElement): void {
@@ -97,6 +125,7 @@
   }
 
   onMount(() => {
+    void bridge.on("speech-progress", (payload) => (speechPercent = (payload as { percent: number }).percent));
     void bridge.on("her-changed", () => void loadHer().catch(herFail));
     void loadHer().catch(herFail);
     void loadAi().catch((error) => say(String(error), true));
@@ -118,6 +147,23 @@
       <Row><label class="grow" for="gravity">Fall to the taskbar when let go</label><Switch id="gravity" bind:checked={her.gravity} onchange={apply} /></Row>
       <Row><label class="grow" for="ontop">Always on top</label><Switch id="ontop" bind:checked={her.alwaysOnTop} onchange={apply} /></Row>
       <Row><label class="grow" for="mute">Mute voice</label><Switch id="mute" bind:checked={her.voiceMuted} onchange={apply} /></Row>
+      <Row><label class="grow" for="dance">Dance to music</label><Switch id="dance" bind:checked={her.dance} onchange={apply} /></Row>
+      <Row>
+        <label class="grow" for="graphics">Graphics</label>
+        <div class="value">
+          <select id="graphics" class="field" bind:value={her.graphics} onchange={apply}>
+            <option value="auto">Automatic</option>
+            <option value="low">Low</option>
+            <option value="medium">Medium</option>
+            <option value="high">High</option>
+          </select>
+        </div>
+      </Row>
+      <Row>
+        <span class="grow">Character</span>
+        {#if her.ownCharacter}<Button onclick={resetCharacter}>Change back to Koharu</Button>{:else}<span class="muted">Koharu</span>{/if}
+      </Row>
+      <p class="note">Automatic graphics save power on battery. To use another character, drop its .vrm file onto her.</p>
       <Row>
         <label class="grow" for="menu-style">Right-click menu</label>
         <div class="value">
@@ -149,6 +195,17 @@
         <div class="value"><input id="city" class="field" bind:value={her.weatherCity} onchange={apply} maxlength="80" /></div>
       </Row>
       <p class="note">Weather by <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo.com</a> (CC BY 4.0), asked only when you do.</p>
+    </Card>
+    <Card title="Speech recognition">
+      <Row>
+        <span class="grow">Talk to her with the microphone</span>
+        {#if her.speech === "ready"}<span class="muted">Ready</span>
+        {:else if her.speech === "downloading"}<Button onclick={() => bridge.invoke("speech_install_stop")}>Stop ({speechPercent}%)</Button>
+        {:else if her.speech === "missing"}<Button onclick={getSpeech}>Download (about 150 MB)</Button>
+        {:else}<span class="muted">Not available here</span>{/if}
+      </Row>
+      <p class="note">Understanding you happens on this PC. The download comes from GitHub and Hugging Face.</p>
+      {#if speechMessage}<p class="note failed" role="alert">{speechMessage}</p>{/if}
     </Card>
     <p class="note" role="status">{herMessage}</p>
   {/if}
@@ -201,10 +258,10 @@
       {/if}
       {#if her}
         <Card title="Animation clips">
-          <p class="note">Put .vrma animation files in this folder, then restart:</p>
+          <p class="note">Drop .vrma animation files onto her. They are kept in this folder:</p>
           <p class="mono">{her.clipsFolder ?? "(this run has no folder)"}</p>
-          <p class="note">Files found: {her.clips.join(", ") || "none"}</p>
-          <p class="note">Names: idle.stand, idle.look_around, idle.shift_weight, idle.stretch, idle.tilt_head, reaction.pat, reaction.poke, reaction.alert, sit.edge, held.dangle</p>
+          <p class="note">In use: {her.clips.join(", ") || "none"}</p>
+          <p class="note">Names: idle.stand, idle.look_around, idle.shift_weight, idle.stretch, idle.tilt_head, reaction.pat, reaction.poke, reaction.alert, gesture.talk, sit.edge, held.dangle, dance. For several clips in one place, add a name: dance.salsa, dance.shuffle.</p>
           <Row><label class="grow" for="life">Life simulation (no longer developed)</label><Switch id="life" bind:checked={her.lifeSimulation} onchange={apply} /></Row>
         </Card>
       {/if}

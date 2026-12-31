@@ -139,6 +139,10 @@ export class PlaceholderCharacter implements Character {
     this.head.rotation.z = input.idle.headRoll;
     this.arms[0]!.rotation.z = -input.idle.armRaise;
     this.arms[1]!.rotation.z = input.idle.armRaise;
+    if (input.dance) {
+      this.arms[0]!.rotation.z -= input.dance.leftArm;
+      this.arms[1]!.rotation.z += input.dance.rightArm;
+    }
     // Faces: happy squints, surprise and anger widen the eyes a little.
     const { expression, weight } = input.emote;
     const squint = expression === "happy" ? 0.5 * weight : 0;
@@ -149,8 +153,14 @@ export class PlaceholderCharacter implements Character {
   }
 
   /** The stand-in figure has no skeleton for a clip to drive. */
-  addClip(): Promise<void> {
+  addClip(): Promise<number> {
     return Promise.reject(new Error("the placeholder figure cannot play clips"));
+  }
+
+  clearClips(): void {}
+
+  clipCount(): number {
+    return 0;
   }
 
   clipSeconds(): null {

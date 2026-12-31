@@ -5,44 +5,49 @@
 
 Every check must pass: the CI machine has been seen to support them all. On Linux, set COMPANION_FAKE_VOICE=1.
 Needs a debug build (the scripted steps are ignored by release builds). `--speech` downloads whisper.cpp and its
-model, so that speech recognition is tried on a generated voice.
+model with the app's own download button, so that speech recognition is tried on a generated voice.
 """
 
 import argparse
 import ctypes
-import hashlib
-import io
+import json
 import os
 import pathlib
+import struct
 import subprocess
 import sys
 import time
-import urllib.request
-import zipfile
 
 WINDOWS = os.name == "nt"
-WHISPER = "https://github.com/ggml-org/whisper.cpp/releases/download/v1.9.2/whisper-bin-x64.zip"
-WHISPER_SHA256 = "49dcc16de826f20bd53d44f947a1ae49dfa81f86cad67a64d80820cb192d674a"
-MODEL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin"
-MODEL_SHA1 = "137c40403d78fd54d454da0f9bd998f78703390c"  # published in whisper.cpp's models/README.md
+MODEL = pathlib.Path(__file__).resolve().parent.parent / "characters" / "koharu" / "model.vrm"
 
 
-def download(url, algorithm, expected):
-    with urllib.request.urlopen(url, timeout=300) as response:
-        data = response.read()
-    actual = hashlib.new(algorithm, data).hexdigest()
-    if actual != expected:
-        raise RuntimeError(f"{url} has checksum {actual}, expected {expected}")
-    return data
-
-
-def fetch_speech(folder):
-    folder.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(io.BytesIO(download(WHISPER, "sha256", WHISPER_SHA256))) as archive:
-        for name in archive.namelist():
-            if name.endswith((".exe", ".dll")):
-                (folder / pathlib.PurePosixPath(name).name).write_bytes(archive.read(name))
-    (folder / "ggml-base.en.bin").write_bytes(download(MODEL, "sha1", MODEL_SHA1))
+def small_clip():
+    """A one-second animation that lifts her left arm."""
+    floats = [0, 1, *[0, 0, 0.5646, 0.8253] * 2]
+    data = struct.pack(f"<{len(floats)}f", *floats)
+    description = {
+        "asset": {"version": "2.0"},
+        "extensionsUsed": ["VRMC_vrm_animation"],
+        "extensions": {"VRMC_vrm_animation": {"specVersion": "1.0", "humanoid": {"humanBones": {
+            "hips": {"node": 0}, "leftUpperArm": {"node": 1}}}}},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "hips", "translation": [0, 1, 0], "children": [1]},
+                  {"name": "leftUpperArm", "translation": [0.2, 0.4, 0]}],
+        "animations": [{"channels": [{"sampler": 0, "target": {"node": 1, "path": "rotation"}}],
+                        "samplers": [{"input": 0, "output": 1}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 2, "type": "SCALAR", "min": [0], "max": [1]},
+            {"bufferView": 1, "componentType": 5126, "count": 2, "type": "VEC4"}],
+        "bufferViews": [{"buffer": 0, "byteOffset": 0, "byteLength": 8},
+                        {"buffer": 0, "byteOffset": 8, "byteLength": 32}],
+        "buffers": [{"byteLength": len(data)}],
+    }
+    text = json.dumps(description).encode()
+    text += b" " * (-len(text) % 4)
+    body = struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(data), b"BIN\0") + data
+    return struct.pack("<4sII", b"glTF", 2, 12 + len(body)) + body
 
 
 def press_talk_key():
@@ -97,14 +102,12 @@ def main():
     data = out / "data"
     data.mkdir(parents=True, exist_ok=True)
 
-    speech_problem = "not asked for"
-    if args.speech:
-        try:
-            fetch_speech(data / "speech")
-            speech_problem = None
-        except Exception as error:
-            speech_problem = str(error)
-            print(f"speech files: {error}")
+    # A character file that starts right and then ends too early, as a broken-off download would.
+    broken = out / "broken.vrm"
+    broken.write_bytes(MODEL.read_bytes()[:100_000])
+
+    clip = out / "dance.test.vrma"
+    clip.write_bytes(small_clip())
 
     steps = [
         "wait 15",
@@ -119,8 +122,9 @@ def main():
         "say open notepad",
         "wait 5",
     ]
-    if speech_problem is None:
-        steps += ["echo Add oranges to my list.", "wait 5", "echo Set a timer for ten minutes.", "wait 5"]
+    steps += [f"drop {broken}", "wait 5", f"drop {MODEL}", "wait 20", f"drop {clip}", "wait 5"]
+    if args.speech:
+        steps += ["getspeech", "echo Add oranges to my list.", "wait 5", "echo Set a timer for ten minutes.", "wait 5"]
     (out / "script.txt").write_text("\n".join(steps), encoding="utf-8")
 
     env = dict(
@@ -129,7 +133,7 @@ def main():
         COMPANION_DATA_DIR=str(data),
         COMPANION_SCRIPT=str(out / "script.txt"),
         # Only in case this script dies: it closes the app itself, once the steps are done.
-        COMPANION_AUTOQUIT_SECS="600",
+        COMPANION_AUTOQUIT_SECS="800",
     )
     log_path = out / "app.log"
     had_notepad = WINDOWS and notepad_is_running()
@@ -154,8 +158,8 @@ def main():
             if WINDOWS:
                 if notepad_opened:
                     subprocess.run(["taskkill", "/IM", "notepad.exe", "/F"], capture_output=True)
-            # Two recognitions of up to a minute each (PATIENCE in listen.rs), and the steps before them.
-            if not wait_for(app, lambda: logged("[selftest] finished"), 240):
+            # The download, two recognitions of up to a minute each (PATIENCE in listen.rs), and the steps before them.
+            if not wait_for(app, lambda: logged("[selftest] finished"), 480):
                 print("the scripted steps did not finish")
             press_talk_key()
             wait_for(app, lambda: logged("[talk] key down"), 10)
@@ -182,10 +186,17 @@ def main():
         ("the Windows voice spoke", "[voice] speaking" in text),
         ("the talk key reached the app", "[talk] key down" in text),
     ]
+    checks += [
+        ("a broken character file was refused", "isn\u2019t a working vrm file" in low),
+        ("another character was put on", text.count("[renderer] character: ") >= 2),
+        ("a dropped animation was learned", "[renderer] clip loaded: dance.test" in text),
+        ("no page asked for something that is not there", "not found" not in low),
+    ]
     if WINDOWS:
         checks.append(("Notepad really opened", notepad_opened))
-    if speech_problem is None:
+    if args.speech:
         checks += [
+            ("the app downloaded its speech files", "[selftest] speech files are ready" in text),
             ("speech recognition heard the list item", any("oranges" in l and "to your list" in l for l in low.splitlines())),
             ("speech recognition heard the timer", any("[selftest] heard" in l and "timer" in l.lower() for l in text.splitlines())),
         ]
@@ -194,8 +205,6 @@ def main():
     for what, passed in checks:
         result = "pass" if passed else "**FAIL**"
         lines.append(f"- {what}: {result}")
-    if speech_problem is not None:
-        lines.append(f"- speech recognition: skipped ({speech_problem})")
     notes = [l for l in text.splitlines() if l.startswith(("warning:", "[selftest]", "[renderer] intro")) or "panicked" in l]
     if notes:
         lines += ["", "```", *notes[:40], "```"]

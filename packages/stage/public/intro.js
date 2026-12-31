@@ -23,7 +23,7 @@
       await finish();
       return;
     }
-    const bytes = await invoke("read_dev_model");
+    const bytes = await invoke("read_model");
     await window.__load(new File([bytes], "model.vrm"));
     if (!document.querySelector(".loaded")) throw new Error("the model did not load");
     await invoke("intro_ready");

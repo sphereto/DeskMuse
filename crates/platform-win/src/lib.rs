@@ -9,6 +9,8 @@ pub mod apps;
 pub mod autostart;
 pub mod credential;
 pub mod mic;
+pub mod music;
+pub mod power;
 pub mod protect;
 pub mod speech;
 pub mod volume;

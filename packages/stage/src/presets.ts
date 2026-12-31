@@ -1,7 +1,7 @@
 // Graphics presets and render tiers (ADR-0035, docs/architecture/graphics-presets.md).
 
 export type Tier = "ACTIVE" | "IDLE" | "RESTING" | "SLEEP" | "SUSPENDED";
-export type Quality = "low" | "medium" | "high";
+export type Quality = "saver" | "low" | "medium" | "high";
 
 export interface Preset {
   /** Frames per second to draw at, per tier. 0 means do not draw. */
@@ -12,6 +12,12 @@ export interface Preset {
 }
 
 export const PRESETS: Record<Quality, Preset> = {
+  /** On battery: as sharp as medium, drawn less often. Chosen by `auto`, not by name. */
+  saver: {
+    fps: { ACTIVE: 30, IDLE: 15, RESTING: 8, SLEEP: 3, SUSPENDED: 0 },
+    renderScale: 1,
+    antialias: true,
+  },
   low: {
     fps: { ACTIVE: 30, IDLE: 15, RESTING: 8, SLEEP: 3, SUSPENDED: 0 },
     renderScale: 0.75,
@@ -29,9 +35,9 @@ export const PRESETS: Record<Quality, Preset> = {
   },
 };
 
-/** `auto` resolves to `medium` for now; a capability probe can replace this later. */
+/** The native side has already turned `auto` into `medium` or `saver`. */
 export function resolveQuality(setting: string | null | undefined): Quality {
-  if (setting === "low" || setting === "medium" || setting === "high") return setting;
+  if (setting === "saver" || setting === "low" || setting === "medium" || setting === "high") return setting;
   return "medium";
 }
 

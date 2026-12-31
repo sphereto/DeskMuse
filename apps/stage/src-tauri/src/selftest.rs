@@ -2,7 +2,8 @@
 //!
 //! `COMPANION_SCRIPT` names a text file, one step per line:
 //! `say <text>` acts as if typed, `echo <text>` speaks the text with the Windows voice and feeds the sound to
-//! speech recognition, `wait <seconds>` pauses.
+//! speech recognition, `wait <seconds>` pauses, `getspeech` presses the settings panel's speech download button,
+//! `drop <file>` acts as if the file was dropped on her.
 
 use std::time::Duration;
 
@@ -42,6 +43,11 @@ fn step(app: &AppHandle, line: &str) {
                 Err(e) => eprintln!("[selftest] could not hear {rest:?}: {e}"),
             }
         }
+        "drop" => crate::dropped(app, vec![rest.into()]),
+        "getspeech" => match crate::speech_setup::install(app) {
+            Ok(()) => eprintln!("[selftest] speech files are ready"),
+            Err(e) => eprintln!("[selftest] could not get the speech files: {e}"),
+        },
         "" => {}
         other => eprintln!("[selftest] unknown step: {other}"),
     }

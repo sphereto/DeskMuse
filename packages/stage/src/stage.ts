@@ -7,12 +7,13 @@ import { BodyClock, edgeInsets, floorFor, walkPhase, type Floor, type Perch, typ
 import { PatDetector } from "./pat";
 import { DoubleClick } from "./click";
 import { Squeeze } from "./squeeze";
-import { CLIP_SLOTS, ClipBlender, wantedClip } from "./clips";
+import { CLIP_SLOTS, ClipBlender, FADE_S, ReactionTail, wantedClip, type ClipSlot, type Wanted } from "./clips";
 import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
+import { Dancer, seated, withDance } from "./dance";
 import { DialogueSystem, createBlip } from "@companion/dialogue";
 import { NEUTRAL, emoteFor } from "./reactions";
 import { Mouth } from "./mouth";
-import { PRESETS, TierGovernor, type Quality, type Tier } from "./presets";
+import { PRESETS, TierGovernor, resolveQuality, type Quality, type Tier } from "./presets";
 
 /**
  * Screen pixels per meter. A 1.6 m character is 320 px tall. The scene itself is measured in meters (the camera does
@@ -110,7 +111,15 @@ export class Stage {
   private readonly pats = new PatDetector();
   private readonly clicks = new DoubleClick();
   private readonly idle = new IdleDirector();
-  private readonly clipBlender = new ClipBlender();
+  private readonly dancer = new Dancer();
+  private quality: Quality;
+  private readonly clipBlender = new ClipBlender({
+    count: (slot) => this.character?.clipCount(slot) ?? 0,
+    seconds: (slot, variant) => this.character?.clipSeconds(slot, variant) ?? null,
+  });
+  private readonly tail = new ReactionTail();
+  /** A clip the user has just added, being shown once. */
+  private showing: Wanted | null = null;
   private squeeze: Squeeze | null = null;
   private sky: HTMLDivElement | null = null;
 
@@ -143,6 +152,7 @@ export class Stage {
   private markWindowSized: () => void = () => {};
 
   constructor(private readonly options: StageOptions) {
+    this.quality = options.quality;
     const preset = PRESETS[options.quality];
     this.renderer = new THREE.WebGLRenderer({
       canvas: options.canvas,
@@ -171,6 +181,12 @@ export class Stage {
       },
       onLand: (speed) => this.blip.land(speed),
       onPop: () => this.blip.pop(),
+    });
+    options.host.onMusic((music) => this.dancer.hear(music, performance.now()));
+    // Smooth edges can only be chosen when drawing starts, so that part waits for the next start.
+    options.host.onGraphics((quality) => {
+      this.quality = resolveQuality(quality);
+      this.resize();
     });
     options.host.onSize((size) => this.setSize(size));
     options.host.onCaption((text, durationMs) => {
@@ -242,8 +258,21 @@ export class Stage {
       this.character.dispose();
     }
     this.character = character;
+    this.clipsReplaced();
     this.scene.add(character.root);
     this.placeCharacter();
+  }
+
+  /** Forgets which clips were playing, because the clips themselves changed. */
+  clipsReplaced(): void {
+    this.clipBlender.forget();
+    this.showing = null;
+  }
+
+  /** Plays one clip through now, whatever moment it is meant for. */
+  showClip(slot: ClipSlot, variant: number): void {
+    this.clipBlender.choose(slot, variant);
+    this.showing = { slot, time: 0 };
   }
 
   /** The floor this window offers her, in CSS pixels. */
@@ -413,7 +442,7 @@ export class Stage {
   private resize(): void {
     this.width = Math.max(1, window.innerWidth);
     this.height = Math.max(1, window.innerHeight);
-    const ratio = window.devicePixelRatio * PRESETS[this.options.quality].renderScale;
+    const ratio = window.devicePixelRatio * PRESETS[this.quality].renderScale;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(this.width, this.height, false);
     this.camera.left = 0;
@@ -506,7 +535,7 @@ export class Stage {
 
     const near = distance < NEAR_PX;
     this.tier = this.governor.update(now, { hidden: !this.visible, engaged: near || this.mouth.speaking(now) });
-    const rates = PRESETS[this.options.quality].fps;
+    const rates = PRESETS[this.quality].fps;
     let fps = rates[this.tier];
     if (fps === 0) return; // suspended: stop drawing; the visibility event restarts the loop
 
@@ -514,21 +543,36 @@ export class Stage {
     const free =
       this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && !this.dialogue.busy && !this.squeeze?.active;
     for (const slot of CLIP_SLOTS) {
-      if (slot in IDLE_SECONDS) this.idle.setClipSeconds(slot as IdleSlot, character.clipSeconds(slot));
+      if (slot in IDLE_SECONDS) this.idle.setClipSeconds(slot as IdleSlot, character.clipSeconds(slot, this.clipBlender.variant(slot)));
     }
-    let idle = this.idle.update(dt, { free, engaged: near });
+    const clipSeconds = (slot: ClipSlot): number | null => character.clipSeconds(slot, this.clipBlender.variant(slot));
+    const tail = this.tail.update(dt, pose?.react ?? null, free, clipSeconds);
+    if (this.showing) {
+      this.showing.time += dt;
+      if (this.drag?.active || this.showing.time >= (clipSeconds(this.showing.slot) ?? 0) - FADE_S) this.showing = null;
+    }
+    const sitting = (placed?.perched ?? false) && !this.drag && !pose?.react && !this.squeeze?.active;
+    const dancing = (free || sitting) && this.dancer.wants(now);
+    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near });
+    let dance = this.dancer.update(dt, now, dancing);
+    // Her own `dance` clip does the moving instead.
+    if (dance && !sitting && character.clipCount("dance") > 0) dance = null;
+    if (dance && sit > 0.01) dance = seated(dance);
+    idle = withDance(idle, dance);
     const gesture = free ? this.idle.gesture : null;
     const clips = this.clipBlender.update(
       dt,
-      wantedClip(
+      this.showing ?? wantedClip(
         {
           held: dangling,
           perched: placed?.perched ?? false,
           otherPose: walking || !!settled || pose?.mode === "hidden" || !this.placed,
+          tail,
+          dancing: free && dancing,
           react: pose?.react ?? null,
           gesture,
         },
-        (slot) => character.clipSeconds(slot) !== null,
+        (slot) => character.clipCount(slot) > 0,
       ),
     );
     const preview = this.options.idlePreview;
@@ -538,7 +582,7 @@ export class Stage {
       idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : IDLE_SECONDS[slot] / 2, 1);
     }
     // A gesture at a sleepy frame rate would look like a slide show.
-    if (this.idle.current || clips.length > 0 || this.dialogue.busy) fps = Math.max(fps, rates.IDLE);
+    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy) fps = Math.max(fps, rates.IDLE);
 
     // Patting: the pointer rubbing over her head. Only while she is on her feet or sitting, and nobody holds her.
     const pattable = this.placed && !this.drag && (pose?.mode === "free" || pose?.mode === "perched");
@@ -547,6 +591,7 @@ export class Stage {
     }
 
 
+    character.root.rotation.y = yaw + (dance?.limbs.turn ?? 0);
     const target = gazeToward(head, this.cursor);
     // The body has turned; the head only needs to cover what is left of the way to the pointer.
     target.yaw = THREE.MathUtils.clamp(target.yaw - yaw, -1.2, 1.2);
@@ -569,6 +614,7 @@ export class Stage {
     if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
     character.update({
       hold,
+      dance: dance?.limbs,
       dt,
       time,
       // Asleep she stops following the pointer, and her eyes are shut.
@@ -679,7 +725,7 @@ export class Stage {
     ctx.fillStyle = "#fff";
     ctx.font = "14px monospace";
     ctx.fillText(`model: ${character.label}`, 16, 28);
-    ctx.fillText(`quality: ${this.options.quality}   tier: ${this.tier}`, 16, 48);
+    ctx.fillText(`quality: ${this.quality}   tier: ${this.tier}`, 16, 48);
     ctx.fillText(`fps: ${this.measuredFps.toFixed(1)}   host: ${this.options.host.kind}`, 16, 68);
   }
 }

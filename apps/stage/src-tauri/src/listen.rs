@@ -10,12 +10,12 @@ use platform_win::mic::{RATE, Recording};
 use platform_win::speech::Playback;
 use tauri::{AppHandle, Manager};
 
-const PROGRAM: &str = if cfg!(windows) {
+pub const PROGRAM: &str = if cfg!(windows) {
     "whisper-cli.exe"
 } else {
     "whisper-cli"
 };
-const MODEL: &str = "ggml-base.en.bin";
+pub const MODEL: &str = "ggml-base.en.bin";
 /// A slow PC should still finish well within this.
 const PATIENCE: Duration = Duration::from_secs(60);
 
@@ -27,15 +27,16 @@ pub fn folder(app: &AppHandle) -> Option<PathBuf> {
     crate::engine::data_dir(app).map(|dir| dir.join("speech"))
 }
 
+pub fn is_ready(app: &AppHandle) -> bool {
+    ready_folder(app).is_ok()
+}
+
 fn ready_folder(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = folder(app).ok_or("this run has no folder for the speech files")?;
     if dir.join(PROGRAM).is_file() && dir.join(MODEL).is_file() {
         return Ok(dir);
     }
-    Err(format!(
-        "To talk to me, put {PROGRAM} (with its DLL files) and {MODEL} in {}",
-        dir.display()
-    ))
+    Err("To talk to me, open Settings and press Download under Speech recognition".into())
 }
 
 /// Closes the microphone and throws away what it heard. Returns whether it was open.

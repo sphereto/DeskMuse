@@ -10,6 +10,7 @@
 //! The decisions here are plain code with no network, so they are unit tested. `net::UreqTransport` is the real
 //! transport and `Transport` is the seam tests use to plug in a fake.
 
+pub mod download;
 pub mod net;
 
 use std::collections::VecDeque;

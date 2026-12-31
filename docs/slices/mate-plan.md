@@ -42,8 +42,13 @@ Done when: a reminder set yesterday reaches you today after a restart.
 - Open apps and websites; summarize copied text or a file dropped on her, only when you ask.
 - Anything that changes something asks first (ADR-0016). Free-form commands are not planned for now.
 
+## M7. What the best desktop mates do
+Dancing to music, your own character, graphics choices and a one-click speech download are built; see
+`m7-mate-features.md`. **Left:** a try on Windows, an installer.
+
 ## Animation clips wanted
-Humanoid VRMA, in place (no root motion), one file per name. Any can be missing.
+The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several
+(`dance.a`, `dance.b`). Only names in `m1e-animation-clips.md` play today.
 
 | Stage | Slots |
 |---|---|
@@ -51,6 +56,7 @@ Humanoid VRMA, in place (no root motion), one file per name. Any can be missing.
 | M1 later | `idle.shift_weight`, `idle.stretch`, `idle.tilt_head`, two more `idle.stand` variants, `fall.land`, `peek.edge`, `reaction.shy`, `gesture.talk`, `greet` |
 | M2 | `reaction.alert` (the wave) |
 | M3 | `listen.attentive` (loop) |
+| M7 | `dance` (loop), `gesture.talk` |
 
 Details for authoring are in `../guides/animation-authoring.md`.
 

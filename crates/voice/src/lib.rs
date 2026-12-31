@@ -2,6 +2,8 @@
 //!
 //! Rust note: `Option` is used with `?` throughout, so any missing or short piece of the file simply gives `None`.
 
+pub mod beat;
+
 /// The length of one slice of the timeline.
 pub const FRAME_MS: u32 = 40;
 

@@ -42,7 +42,14 @@ pub struct Settings {
     // Saved under another name: a test makes sure nothing called a "key" is ever written to this file.
     #[serde(rename = "talkShortcut")]
     pub talk_key: String,
+    /// She dances when a media player is playing.
+    pub dance: bool,
+    /// How much work drawing her may be; one of [`GRAPHICS`]. Read it with [`Settings::graphics`].
+    pub graphics: String,
 }
+
+/// The graphics choices, the default first. "auto" is "medium", drawn less often while on battery.
+pub const GRAPHICS: [&str; 4] = ["auto", "low", "medium", "high"];
 
 /// The talk key choices, the default first. "off" means none.
 pub const TALK_KEYS: [&str; 4] = ["ctrl+alt+space", "ctrl+shift+space", "f9", "off"];
@@ -68,6 +75,8 @@ impl Default for Settings {
             voice_muted: false,
             weather_city: String::new(),
             talk_key: TALK_KEYS[0].into(),
+            dance: true,
+            graphics: GRAPHICS[0].into(),
         }
     }
 }
@@ -121,6 +130,14 @@ impl Settings {
             .unwrap_or(TALK_KEYS[0])
     }
 
+    /// The saved graphics choice, or the default if the file holds something else.
+    pub fn graphics(&self) -> &'static str {
+        GRAPHICS
+            .into_iter()
+            .find(|choice| *choice == self.graphics)
+            .unwrap_or(GRAPHICS[0])
+    }
+
     /// The size within its limits, whatever the file says.
     pub fn size(&self) -> f64 {
         if self.size.is_finite() {
@@ -140,6 +157,8 @@ impl Settings {
         self.voice_muted = stored.voice_muted;
         self.weather_city = stored.weather_city.clone();
         self.talk_key = stored.talk_key.clone();
+        self.dance = stored.dance;
+        self.graphics = stored.graphics.clone();
     }
 
     /// Checks the whole combination as if it were being started, returning the reason it would not work.
@@ -296,12 +315,24 @@ mod tests {
     }
 
     #[test]
+    fn an_unknown_graphics_choice_is_the_default() {
+        let with = |graphics: &str| Settings {
+            graphics: graphics.into(),
+            ..Settings::default()
+        };
+        assert_eq!(with("high").graphics(), "high");
+        assert_eq!(with("ultra").graphics(), "auto");
+    }
+
+    #[test]
     fn saving_the_ai_form_keeps_the_choices_about_her() {
         let stored = Settings {
             remember: false,
             gravity: true,
             size: 1.3,
             always_on_top: false,
+            dance: false,
+            graphics: "high".into(),
             ..Settings::default()
         };
         let mut from_form = anthropic();

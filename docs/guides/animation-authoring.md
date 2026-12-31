@@ -1,5 +1,8 @@
 # Animation authoring guide (draft)
 
+> The names that play today, and where to put files, are in `../slices/m1e-animation-clips.md`. The inventory below is
+> older and longer.
+
 Decision: ADR-0027. Updated after spike S17 (Blender to VRMA to three-vrm pipeline).
 
 ## How we work

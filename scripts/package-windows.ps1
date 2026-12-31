@@ -44,7 +44,7 @@ Copy-Item $exe (Join-Path $out "stage-app.exe")
 $env:COMPANION_LOG = "1"      # print click-through changes and hit-map updates
 $env:COMPANION_DEBUG = "1"    # green outline of where she can be clicked, plus fps and render tier
 # $env:COMPANION_QUALITY = "low"                 # low | medium | high
-# $env:COMPANION_MODEL = "C:\path\to\model.vrm"  # a VRM file; otherwise the built-in model is used
+# $env:COMPANION_VRM = "C:\path\to\model.vrm"  # a VRM file; otherwise the built-in model is used
 # $env:COMPANION_AUTOQUIT_SECS = "60"            # exit by itself after this many seconds
 & "$PSScriptRoot\stage-app.exe"
 '@ | Set-Content -Path (Join-Path $out "run-stage.ps1") -Encoding UTF8
@@ -67,7 +67,7 @@ What to check
   5. Drag another window over her feet: does she stay on top?
   6. Quit from the tray icon.
 
-To use your own model: set COMPANION_MODEL in run-stage.ps1 to a .vrm file, or put it at assets-local\model.vrm
+To use your own model: set COMPANION_VRM in run-stage.ps1 to a .vrm file, or put it at assets-local\model.vrm
 next to the project.
 
 If something is wrong, copy the text from the console window (and say what you saw on screen).

@@ -58,7 +58,7 @@ pnpm web:dev                   # just the renderer in a browser tab: http://loca
 - `COMPANION_LOG=1` prints what the native side is doing (click-through changes, hit-map updates). Renderer
   errors always print to the terminal.
 - `COMPANION_AUTOQUIT_SECS=30` makes the app exit by itself.
-- `COMPANION_MODEL=C:\path\model.vrm` loads a model from anywhere; otherwise `assets-local/model.vrm`.
+- `COMPANION_VRM=C:\path\model.vrm` loads a model from anywhere; otherwise `assets-local/model.vrm`.
 - `COMPANION_DEBUG=1` outlines the hit-map in green and shows model, fps and render tier in the corner.
   `COMPANION_QUALITY=low|medium|high` picks a graphics preset. In a browser tab use `?debug=1&quality=low`.
 - Performance: nothing is gated (ADR-0035). If it feels slow, see `hardware-baseline.md`.
