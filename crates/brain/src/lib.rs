@@ -204,6 +204,32 @@ pub struct Say {
     pub text: String,
     /// How long the subtitle stays up, in milliseconds.
     pub duration_ms: u64,
+    /// The same words with their mood tags, for the on-screen dialogue only. `None` when there were none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub marked: Option<String>,
+}
+
+/// The moods the dialogue can show, written as `[happy]` in an AI's reply.
+const MOODS: [&str; 7] = [
+    "neutral",
+    "happy",
+    "excited",
+    "sad",
+    "angry",
+    "shy",
+    "surprised",
+];
+
+/// `text` without its mood tags. Other bracketed text is left alone.
+fn without_moods(text: &str) -> String {
+    let mut plain = text.to_string();
+    for mood in MOODS {
+        let tag = format!("[{mood}]");
+        while let Some(at) = plain.to_ascii_lowercase().find(&tag) {
+            plain.replace_range(at..at + tag.len(), "");
+        }
+    }
+    plain.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// Where the body is and what it is doing, for a Stage that has just attached (or reattached).
@@ -844,7 +870,11 @@ impl Brain {
         self.last_lines.insert(trigger.to_string(), pick);
         self.last_said_ms = Some(now_ms);
         let duration_ms = (1800 + 60 * text.chars().count() as u64).min(6000);
-        event.say = Some(Say { text, duration_ms });
+        event.say = Some(Say {
+            text,
+            duration_ms,
+            marked: None,
+        });
         event
     }
 
@@ -950,7 +980,7 @@ impl Brain {
         let was_asleep = self.is_asleep();
         let intent = conversation::match_intent(text, &conv.intents);
 
-        let reply = if let Some(ai) = ai_reply.filter(|t| !t.trim().is_empty()) {
+        let reply = if let Some(ai) = ai_reply.filter(|t| !without_moods(t).is_empty()) {
             ai
         } else {
             // Which lines to choose from.
@@ -1005,10 +1035,14 @@ impl Brain {
         }
 
         self.last_said_ms = Some(now_ms);
+        let plain = without_moods(&reply);
+        let marked = (plain != reply).then_some(reply);
+        let reply = plain;
         let duration_ms = (1800 + 60 * reply.chars().count() as u64).min(8000);
         let say = Say {
             text: reply.clone(),
             duration_ms,
+            marked,
         };
         let wake = self.activities.reactions.wake.clone();
         let talk = self.activities.reactions.talk.clone();
@@ -1085,6 +1119,7 @@ impl Brain {
         event.say = Some(Say {
             text: text.to_string(),
             duration_ms,
+            marked: None,
         });
         event
     }

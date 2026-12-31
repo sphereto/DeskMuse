@@ -4,6 +4,7 @@ import { resolveQuality } from "./presets";
 import { Stage } from "./stage";
 import { VrmCharacter } from "./vrm";
 import type { Character } from "./character";
+import "./floating/characterMenu";
 
 async function main(): Promise<void> {
   const host = await createHost();

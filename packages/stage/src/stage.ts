@@ -9,7 +9,7 @@ import { DoubleClick } from "./click";
 import { Squeeze } from "./squeeze";
 import { CLIP_SLOTS, ClipBlender, wantedClip } from "./clips";
 import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
-import { SubtitleView } from "./subtitle";
+import { DialogueSystem, createBlip } from "@companion/dialogue";
 import { NEUTRAL, emoteFor } from "./reactions";
 import { Mouth } from "./mouth";
 import { PRESETS, TierGovernor, type Quality, type Tier } from "./presets";
@@ -83,7 +83,8 @@ export class Stage {
   private readonly pitch = new Smoothed();
   private readonly lookTarget = new THREE.Vector3();
   private readonly body = new BodyClock();
-  private readonly subtitles: SubtitleView;
+  private readonly dialogue: DialogueSystem;
+  private readonly blip = createBlip({ volume: 0.4 });
   private readonly turn = new Smoothed();
   private readonly walkBlend = new Smoothed();
   private walkDistanceM = 0;
@@ -162,15 +163,26 @@ export class Stage {
     });
     options.host.onCursor((p) => (this.cursor = p));
     this.setScale(options.size ?? 1);
-    this.subtitles = new SubtitleView(this.scene, this.pxPerMeter);
+    this.blip.unlock();
+    this.dialogue = new DialogueSystem(this.scene, {
+      // No blips over her real voice.
+      onBlip: (char, info) => {
+        if (!this.mouth.speaking(performance.now())) this.blip(char, info);
+      },
+      onLand: (speed) => this.blip.land(speed),
+      onPop: () => this.blip.pop(),
+    });
     options.host.onSize((size) => this.setSize(size));
-    options.host.onCaption((text, durationMs) => this.subtitles.show(text, durationMs, performance.now()));
+    options.host.onCaption((text, durationMs) => {
+      if (durationMs <= 0) this.dialogue.clear();
+      else this.dialogue.say(text, { interrupt: true, holdSeconds: durationMs / 1000, mood: "neutral" });
+    });
     options.host.onMouth((frameMs, levels) => this.mouth.start(frameMs, levels, performance.now()));
     options.host.onEngineEvent((event) => {
       this.body.apply(event);
       if (event.say) {
         this.options.host.log(`says: ${event.say.text}`);
-        this.subtitles.show(event.say.text, event.say.durationMs, performance.now());
+        this.dialogue.say(event.say.marked ?? event.say.text, { interrupt: true });
       }
     });
     if (options.floorMarginPx) this.floorMargin = options.floorMarginPx;
@@ -201,7 +213,7 @@ export class Stage {
     canvas.style.opacity = "";
     if (!over) return;
     // The drawing is only readable in the same task that drew it.
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.camera); // for the copy below
     const mask = `url(${canvas.toDataURL()})`;
     const sky = document.createElement("div");
     sky.className = "sky";
@@ -220,7 +232,6 @@ export class Stage {
   /** The user changed her size: the screen is now more or fewer meters wide, so everything is placed again. */
   private setSize(size: number): void {
     this.setScale(size);
-    this.subtitles.rescale(this.pxPerMeter);
     this.lastShapes = null; // publish the new clickable area even if the change is small
     this.resize();
   }
@@ -346,6 +357,7 @@ export class Stage {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    this.blip.unlock(); // a browser only allows sound after a click
     const character = this.character;
     if (e.button !== 0 || !character || !this.placed) return;
     const feet = this.toScreen(character.root.position);
@@ -465,7 +477,12 @@ export class Stage {
     const settled = !this.drag?.active && pose?.mode === "free" ? pose.settle : null;
     const floorSit = this.floorSit.step(settled ? 1 : 0, dt, 6);
     const slump = this.slump.step(settled === "sleep" ? 1 : 0, dt, 3);
-    const emote = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
+    const mood = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
+    // What she does about her own words: a glance as they drop, a small start at a sharp line.
+    // Anything else that wants her body (a drag, a poke) comes first.
+    const spoken = !this.drag?.active && !pose?.react ? this.dialogue.reaction : null;
+    const jolt = spoken?.jolt ?? 0;
+    const emote = jolt > 0 ? { ...mood, bob: mood.bob + jolt * 0.015, headPitch: mood.headPitch - jolt * 0.2 } : mood;
     if (placed) {
       const meters = placed.x / this.pxPerMeter;
       if (this.lastX !== null) this.walkDistanceM += Math.abs(placed.x - this.lastX) / this.pxPerMeter;
@@ -495,7 +512,7 @@ export class Stage {
 
     // Small movements of her own, only while she is on her feet and nothing else wants her body.
     const free =
-      this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && this.subtitles.text === null && !this.squeeze?.active;
+      this.placed && !this.drag && pose?.mode === "free" && !walking && !settled && !pose.react && !this.dialogue.busy && !this.squeeze?.active;
     for (const slot of CLIP_SLOTS) {
       if (slot in IDLE_SECONDS) this.idle.setClipSeconds(slot as IdleSlot, character.clipSeconds(slot));
     }
@@ -521,7 +538,7 @@ export class Stage {
       idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : IDLE_SECONDS[slot] / 2, 1);
     }
     // A gesture at a sleepy frame rate would look like a slide show.
-    if (this.idle.current || clips.length > 0) fps = Math.max(fps, rates.IDLE);
+    if (this.idle.current || clips.length > 0 || this.dialogue.busy) fps = Math.max(fps, rates.IDLE);
 
     // Patting: the pointer rubbing over her head. Only while she is on her feet or sitting, and nobody holds her.
     const pattable = this.placed && !this.drag && (pose?.mode === "free" || pose?.mode === "perched");
@@ -529,7 +546,6 @@ export class Stage {
       this.options.host.bodyEvent({ type: "pat" });
     }
 
-    this.subtitles.update(now, dt, head, { width: this.width, height: this.height });
 
     const target = gazeToward(head, this.cursor);
     // The body has turned; the head only needs to cover what is left of the way to the pointer.
@@ -539,6 +555,14 @@ export class Stage {
       (this.height - (this.cursor?.y ?? head.y)) / this.pxPerMeter,
       headWorld.z + 2.5, // 2.5 m in front of her, so her eyes converge gently
     );
+    const glance = spoken?.glance;
+    if (glance) {
+      const at = { x: glance.x * this.pxPerMeter, y: this.height - glance.y * this.pxPerMeter };
+      const down = gazeToward(head, at);
+      target.yaw += (THREE.MathUtils.clamp(down.yaw - yaw, -1.2, 1.2) - target.yaw) * glance.weight;
+      target.pitch += (down.pitch - target.pitch) * glance.weight;
+      this.lookTarget.lerp(new THREE.Vector3(glance.x, glance.y, this.lookTarget.z), glance.weight);
+    }
     // Picking her up puts the picture down.
     if (this.drag?.active) this.squeeze?.close();
     const hold = this.squeeze?.update(dt, head, this.pxPerMeter, this.width);
@@ -566,7 +590,21 @@ export class Stage {
       clips,
     });
 
+    // After character.update, so the text follows this frame's pose.
+    this.dialogue.update({
+      dt,
+      camera: this.camera,
+      viewport: { width: this.width, height: this.height },
+      head: character.headPosition(headWorld),
+      obstacles: character.segments(),
+      // Words land on the taskbar line or on the visible parts of window tops.
+      floorY: this.height - this.floorMargin,
+      surfaces: this.surfaces.flatMap((perch) =>
+        perch.visible.map(([left, right]) => ({ left, right, y: this.height - this.floorMargin - perch.y })),
+      ),
+    });
     this.renderer.render(this.scene, this.camera);
+    this.dialogue.render(this.renderer, this.camera);
     if (!this.firstFrameDone) {
       this.firstFrameDone = true;
       this.options.host.ready();

@@ -164,6 +164,7 @@ fn finish(app: &AppHandle) {
     crate::hold_stage(app, false);
     close(app, SPLASH);
     close(app, INTRO);
+    crate::floating::open(app);
     if crate::logging() {
         eprintln!("[startup] finished");
     }

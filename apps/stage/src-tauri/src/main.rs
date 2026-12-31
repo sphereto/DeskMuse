@@ -15,6 +15,7 @@
 
 mod clips;
 mod engine;
+mod floating;
 mod listen;
 mod perception;
 mod plans;
@@ -65,6 +66,8 @@ struct Shared {
     hidden: bool,
     /// The loading window or the intro is still up.
     held: bool,
+    /// The wheel menu is open, so the whole window takes the mouse.
+    menu_open: bool,
 }
 
 fn stage_is_ready(app: &AppHandle) -> bool {
@@ -141,8 +144,52 @@ fn stage_ready(window: WebviewWindow, state: State<'_, SharedState>) {
     }
     let mut shared = lock(&state);
     shared.ready = true;
+    // A reloaded page has no menu open.
+    shared.menu_open = false;
     if !shared.hidden && !shared.held {
         let _ = window.show();
+    }
+}
+
+fn set_menu_open(app: &AppHandle, open: bool) {
+    lock(app.state::<SharedState>().inner()).menu_open = open;
+}
+
+/// The "Hide Stage" / "Show Stage" tray item, so its text follows the Stage wherever it was hidden from.
+struct ToggleItem(MenuItem<tauri::Wry>);
+
+/// One action, chosen in the tray menu or on the wheel around the character.
+fn menu_action(app: &AppHandle, id: &str) {
+    match id {
+        "quit" => app.exit(0),
+        "history" => floating::show_history(app),
+        "plans" => floating::show_panel(app, "plans", true),
+        "settings" => floating::show_panel(app, "settings", true),
+        "chat" => {
+            floating::focus_bar(app);
+        }
+        "mic" => floating::toggle_mic(app),
+        "mute" => {
+            let mut settings = saved_settings(app);
+            settings.voice_muted = !settings.voice_muted;
+            if let Some(path) = app.state::<engine::SettingsFile>().0.as_deref()
+                && let Err(e) = settings.save(path)
+            {
+                eprintln!("could not save the mute choice: {e}");
+            }
+            apply_mute(app, settings.voice_muted);
+            // An open settings panel reads the choices again.
+            let _ = app.emit("her-changed", ());
+        }
+        "toggle" => {
+            let open = toggle_stage(app);
+            if let Some(item) = app.try_state::<ToggleItem>() {
+                let _ = item
+                    .0
+                    .set_text(if open { "Hide Stage" } else { "Show Stage" });
+            }
+        }
+        _ => {}
     }
 }
 
@@ -585,6 +632,10 @@ fn open_stage(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 /// Windows.
 #[tauri::command]
 async fn open_chat(app: AppHandle) -> Result<(), String> {
+    // Double-clicking the character goes to the input bar.
+    if floating::focus_bar(&app) {
+        return Ok(());
+    }
     open_companion(&app).map_err(|e| format!("cannot open the chat: {e}"))
 }
 
@@ -637,45 +688,20 @@ fn close_stage(app: &AppHandle) {
 
 fn add_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     // The Stage has no taskbar button and no frame, so the tray menu is the way to hide it or quit.
-    let chat = MenuItem::with_id(app, "chat", "Chat\u{2026}", true, None::<&str>)?;
+    let history = MenuItem::with_id(app, "history", "History", true, None::<&str>)?;
+    let plans = MenuItem::with_id(app, "plans", "Plans\u{2026}", true, None::<&str>)?;
+    let settings = MenuItem::with_id(app, "settings", "Settings\u{2026}", true, None::<&str>)?;
     let toggle = MenuItem::with_id(app, "toggle", "Hide Stage", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit DeskMuse", true, None::<&str>)?;
     let muted = saved_settings(app).voice_muted;
     let mute = CheckMenuItem::with_id(app, "mute", "Mute voice", true, muted, None::<&str>)?;
     app.manage(MuteItem(mute.clone()));
-    let menu = Menu::with_items(app, &[&chat, &toggle, &mute, &quit])?;
-    let toggle_item = toggle.clone();
+    let menu = Menu::with_items(app, &[&history, &plans, &settings, &toggle, &mute, &quit])?;
+    app.manage(ToggleItem(toggle));
     let mut builder = TrayIconBuilder::new()
         .tooltip("DeskMuse")
         .menu(&menu)
-        .on_menu_event(move |app, event| match event.id().as_ref() {
-            "quit" => app.exit(0),
-            "chat" => {
-                if let Err(e) = open_companion(app) {
-                    eprintln!("could not open the chat window: {e}");
-                }
-            }
-            "mute" => {
-                let mut settings = saved_settings(app);
-                settings.voice_muted = !settings.voice_muted;
-                if let Some(path) = app.state::<engine::SettingsFile>().0.as_deref()
-                    && let Err(e) = settings.save(path)
-                {
-                    eprintln!("could not save the mute choice: {e}");
-                }
-                apply_mute(app, settings.voice_muted);
-                // An open settings panel reads the choices again.
-                let _ = app.emit("her-changed", ());
-            }
-            "toggle" => {
-                if toggle_stage(app) {
-                    let _ = toggle_item.set_text("Hide Stage");
-                } else {
-                    let _ = toggle_item.set_text("Show Stage");
-                }
-            }
-            _ => {}
-        });
+        .on_menu_event(|app, event| menu_action(app, event.id().as_ref()));
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
     }
@@ -782,7 +808,10 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
 
         let (over_her, distance) = {
             let shared = lock(&shared);
-            (shared.hit_map.contains(x, y), shared.hit_map.distance(x, y))
+            (
+                shared.menu_open || shared.hit_map.contains(x, y),
+                shared.hit_map.distance(x, y),
+            )
         };
         let button_down = platform_win::any_mouse_button_down();
         let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -931,7 +960,12 @@ fn main() {
             ai_settings_save,
             ai_key_forget,
             get_surfaces,
-            open_chat
+            open_chat,
+            floating::ui_history_toggle,
+            floating::ui_history_hide,
+            floating::ui_panel_hide,
+            floating::ui_wheel,
+            floating::ui_wheel_action
         ])
         .setup(move |app| {
             let handle = app.handle();
@@ -944,18 +978,15 @@ fn main() {
             app.manage(Fullscreen(AtomicBool::new(false)));
             app.state::<voice::Voice>()
                 .set_muted(saved_settings(handle).voice_muted);
-            // Something is due: bring up the chat, where "done" and "snooze" are, without taking the keyboard from
+            // Something is due: show the plans page, where "done" and "snooze" are, without taking the keyboard from
             // what the user is doing, and never over a full-screen app.
             let for_due = handle.clone();
             handle.listen("plans-due", move |_| {
                 let app = for_due.clone();
-                // Not on this thread: the engine thread sent the event, and making a window waits for the main one.
+                // Not on this thread: the engine thread sent the event, and showing a window waits for the main one.
                 std::thread::spawn(move || {
-                    if !app.state::<Fullscreen>().0.load(Ordering::SeqCst)
-                        && app.get_webview_window(COMPANION).is_none()
-                        && let Err(e) = build_companion(&app, false)
-                    {
-                        eprintln!("could not open the chat window: {e}");
+                    if !app.state::<Fullscreen>().0.load(Ordering::SeqCst) {
+                        floating::show_due(&app);
                     }
                 });
             });

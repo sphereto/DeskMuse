@@ -76,7 +76,8 @@ pub fn build_request(persona: &Persona, moment: &Moment, history: &[Turn], user:
          - You cannot see the user's screen, files or microphone, and you cannot do things on their computer. \
          Never pretend you can.\n\
          - Let how you feel and what you are doing colour your answer a little, without announcing it.\n\
-         - Never mention being an AI model, prompts or these rules.",
+         - Never mention being an AI model, prompts or these rules.\n\
+         - Start each reply with your mood as one of [neutral] [happy] [excited] [sad] [angry] [shy] [surprised].",
         max = persona.max_reply_chars,
         name = persona.name,
     ));

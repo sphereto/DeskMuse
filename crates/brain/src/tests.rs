@@ -2338,3 +2338,11 @@ mod mate_tests {
         assert_eq!(spot(&event), (500.0, 320.0));
     }
 }
+
+#[test]
+fn mood_tags_reach_the_dialogue_and_nothing_else() {
+    assert_eq!(
+        crate::without_moods("[Happy] Hi [shy] you. [1]"),
+        "Hi you. [1]"
+    );
+}
