@@ -5,9 +5,9 @@ const slots = Object.keys(IDLE_SECONDS) as IdleSlot[];
 const size = (p: IdlePose) => Math.max(...Object.values(p).map(Math.abs));
 
 /** Runs the director for `seconds`, returning the last pose. */
-const run = (d: IdleDirector, seconds: number, free = true, engaged = false) => {
+const run = (d: IdleDirector, seconds: number, free = true, engaged = false, sleepy = false) => {
   let pose = STILL;
-  for (let t = 0; t < seconds; t += 0.05) pose = d.update(0.05, { free, engaged });
+  for (let t = 0; t < seconds; t += 0.05) pose = d.update(0.05, { free, engaged, sleepy });
   return pose;
 };
 
@@ -57,6 +57,32 @@ describe("IdleDirector", () => {
     expect(run(d, 0.1).armRaise).toBe(0);
     run(d, 1.2);
     expect(d.current).toBeNull();
+  });
+
+  it("yawns at night only, and not every time", () => {
+    const seen = (sleepy: boolean) => {
+      const d = new IdleDirector(() => 0.3);
+      const all: string[] = [];
+      for (let t = 0; t < 200; t += 0.5) {
+        run(d, 0.5, true, false, sleepy);
+        if (d.current && d.gesture!.time < 0.5) all.push(d.current);
+      }
+      return all;
+    };
+    expect(seen(false)).not.toContain("idle.yawn");
+    const night = seen(true);
+    expect(night.slice(0, 3).map((slot) => slot === "idle.yawn")).toEqual([true, false, true]);
+  });
+
+  it("opens her mouth for a yawn that a clip does, for as long as the clip", () => {
+    const d = new IdleDirector(() => 0);
+    d.setClipSeconds("idle.yawn", 8);
+    run(d, 4.1, true, false, true);
+    const pose = run(d, 4, true, false, true);
+    expect(d.current).toBe("idle.yawn");
+    expect(pose.mouth).toBeGreaterThan(0.9);
+    expect(pose.eyesClosed).toBeGreaterThan(0.9);
+    expect(pose.armRaise).toBe(0);
   });
 
   it("does not look around while the pointer is near", () => {

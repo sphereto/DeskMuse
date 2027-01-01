@@ -15,7 +15,7 @@ To look at it in a browser tab: `?due=tea`, `?due=&kind=alarm&times=3`, `?muted=
 
 ## Next
 
-- Clips would replace the movements made in code: a slot for knocking, one for sleeping, one for a yawn.
+- The slots for knocking, sleeping and yawning clips are built; see `m1e-animation-clips.md`.
 - Peeking out from behind a window. She is always in front, so it needs her picture cut off at the window's edge.
 
 The assistant half is built; see `m10-assistant.md`.

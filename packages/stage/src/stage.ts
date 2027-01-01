@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import { Around } from "./around";
 import { DueCard, MuteSign } from "./cards";
-import { closeUp, Loom, vanishScale, type LoomFrame } from "./loom";
+import { closeUp, Loom, vanishScale, type KnockClip, type LoomFrame } from "./loom";
 import { TARGET_HEIGHT_M, type Character } from "./character";
 import { capsulesFromSegments, shapesChanged, type Shape } from "./hitmap";
 import type { Host } from "./host";
@@ -10,7 +10,7 @@ import { BodyClock, edgeInsets, floorFor, walkPhase, type Floor, type Perch, typ
 import { PatDetector } from "./pat";
 import { DoubleClick } from "./click";
 import { Squeeze } from "./squeeze";
-import { CLIP_SLOTS, ClipBlender, FADE_S, ReactionTail, wantedClip, type ClipSlot, type Wanted } from "./clips";
+import { CLIP_SLOTS, ClipBlender, FADE_S, ON_FLOOR, ReactionTail, wantedClip, type ClipSlot, type Knocks, type Wanted } from "./clips";
 import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
 import { Dancer, seated, withDance } from "./dance";
 import { DialogueSystem, createBlip } from "@companion/dialogue";
@@ -301,7 +301,8 @@ export class Stage {
       if (frame.phase === "vanish" && frame.t >= 0.6 && !this.puffed) this.ring(feet.x, middle);
       this.puffed = frame.phase === "vanish" && frame.t >= 0.6;
     } else if (frame.hit) {
-      const fist = this.toScreen(character.fistPosition(new THREE.Vector3()));
+      const hand = this.knocks(character)?.hand ?? "right";
+      const fist = this.toScreen(character.fistPosition(new THREE.Vector3(), hand));
       this.ring(fist.x, fist.y);
       this.shake = 1;
     } else if (style.transform) {
@@ -311,6 +312,17 @@ export class Stage {
       style.transform = `translate(${6 * this.shake}px, ${-4 * this.shake}px)`;
       this.shake = this.shake < 0.1 ? 0 : -this.shake * 0.7;
     }
+  }
+
+  /** When the knocking clip that is up next hits, if there is one. */
+  private knocks(character: Character): Knocks | null {
+    return character.clipKnocks(this.clipBlender.variant("due.knock"));
+  }
+
+  /** Her own clip for knocking, for the timing. A clip that never seems to hit anything still plays, without rings. */
+  private knockClip(character: Character): KnockClip | null {
+    const seconds = character.clipSeconds("due.knock", this.clipBlender.variant("due.knock"));
+    return seconds === null ? null : { seconds, hits: this.knocks(character)?.times ?? [] };
   }
 
   /** The largest her words are at her usual size. */
@@ -584,7 +596,7 @@ export class Stage {
     // Where is she? Normally the engine says (a directive, worked out against its clock). While the user holds her,
     // the pointer decides. Hiding slides smoothly between "hidden" and "peeking".
     const pose = this.body.pose(now);
-    const loom = this.loom.update(dt, this.placed && !this.drag && !this.squeeze?.active);
+    const loom = this.loom.update(dt, this.placed && !this.drag && !this.squeeze?.active, this.knockClip(character));
     const usual = this.drag?.active ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
     if (loom.big !== this.big) this.setBig(loom.big);
     const placed = loom.big ? this.closePlacement(loom.up) : usual;
@@ -650,13 +662,14 @@ export class Stage {
     }
     const clipSeconds = (slot: ClipSlot): number | null => character.clipSeconds(slot, this.clipBlender.variant(slot));
     const tail = this.tail.update(dt, pose?.react ?? null, free, clipSeconds);
+    if (this.loom.active) this.showing = null;
     if (this.showing) {
       this.showing.time += dt;
       if (this.drag?.active || this.showing.time >= (clipSeconds(this.showing.slot) ?? 0) - FADE_S) this.showing = null;
     }
     const sitting = (placed?.perched ?? false) && !this.drag && !this.loom.active && !pose?.react && !this.squeeze?.active;
     const dancing = (free || sitting) && this.dancer.wants(now);
-    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near || this.around.working });
+    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near || this.around.working, sleepy: this.around.sleepy });
     let dance = this.dancer.update(dt, now, dancing);
     // Her own `dance` clip does the moving instead.
     if (dance && !sitting && character.clipCount("dance") > 0) dance = null;
@@ -669,7 +682,9 @@ export class Stage {
         {
           held: dangling,
           perched: placed?.perched ?? false,
-          otherPose: walking || !!settled || pose?.mode === "hidden" || !this.placed || this.loom.active,
+          knocking: loom.clip,
+          settled,
+          otherPose: walking || pose?.mode === "hidden" || !this.placed || this.loom.active,
           tail,
           dancing: free && dancing,
           react: this.loom.active ? null : (pose?.react ?? null),
@@ -678,6 +693,13 @@ export class Stage {
         (slot) => character.clipCount(slot) > 0,
       ),
     );
+    // The Stage lowers her to sit on the floor. A clip that has its own hip height does that itself, so as it takes
+    // over, the Stage lets go.
+    for (const { slot, variant, weight } of clips) {
+      if (ON_FLOOR.has(slot) && !loom.big && character.clipMovesHips(slot, variant)) {
+        character.root.position.y += character.seatOffsetM * Math.max(0, floorSit - sit) * weight;
+      }
+    }
     const preview = this.options.idlePreview;
     if (preview && `idle.${preview}` in IDLE_SECONDS) {
       const slot = `idle.${preview}` as IdleSlot;
@@ -729,7 +751,7 @@ export class Stage {
         yaw: this.yaw.step(target.yaw, dt, 9) * (1 - slump) * (1 - idle.attention),
         pitch: this.pitch.step(target.pitch, dt, 9) * (1 - slump) * (1 - idle.attention),
       },
-      mouth: this.mouth.open(now),
+      mouth: Math.max(this.mouth.open(now), idle.mouth),
       blink: Math.max(this.blink.update(dt), slump, idle.eyesClosed, loom.big ? 0 : this.around.heavyEyes(time)),
       breath: breathing(time),
       lookTarget: this.lookTarget,

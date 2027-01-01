@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import * as THREE from "three";
 import { VrmCharacter } from "./vrm";
 import { STILL } from "./idle";
-import { sampleVrma } from "./vrma-fixture";
+import { about, makeVrma, sampleVrma } from "./vrma-fixture";
 import { NEUTRAL, type Emote } from "./reactions";
 
 /** The new inputs, switched off: on her feet, awake, no reaction. */
@@ -296,6 +296,36 @@ describe("VrmCharacter clips", () => {
       expect(handHeight(character)).toBeGreaterThan(down + 0.3);
       still(character, 0);
       expect(handHeight(character)).toBeCloseTo(down, 2);
+    }, 30_000);
+  }
+
+  for (const [what, load] of [
+    ["a 1.0 model", loadFixture],
+    ["the built-in 0.x model", shipped],
+  ] as const) {
+    it(`finds the knocks in a clip on ${what}, and leaves her as she was`, async () => {
+      const character = await VrmCharacter.fromBuffer(load());
+      character.root.rotation.y = 0.5; // whichever way she is turned
+      still(character, 0);
+      const before = character.fistPosition(new THREE.Vector3());
+      // Her arms are out in a T. The arm swings forward a little, then twice as far as the glass.
+      const swing = (side: 1 | -1) => [0, 0.5, 0.9, 0.6, 0.9, 0].map((angle) => about("y", side * angle));
+      const times = [0, 0.3, 0.5, 0.7, 0.9, 1.4];
+      await character.addClip("due.knock", makeVrma(times, { rightUpperArm: swing(1) }));
+      await character.addClip("due.knock", makeVrma(times, { leftUpperArm: swing(-1) }));
+      await character.addClip("due.knock", makeVrma([0, 1], { rightUpperArm: [about("y", 0.9), about("y", 0.9)] }));
+      for (const [variant, hand] of [[0, "right"], [1, "left"]] as const) {
+        const knocks = character.clipKnocks(variant)!;
+        expect(knocks.hand).toBe(hand);
+        expect(knocks.times).toHaveLength(2);
+        expect(knocks.times[0]).toBeCloseTo(0.5, 1);
+        expect(knocks.times[1]).toBeCloseTo(0.9, 1);
+      }
+      expect(character.clipKnocks(2)).toBeNull();
+      expect(character.fistPosition(new THREE.Vector3()).distanceTo(before)).toBeLessThan(1e-4);
+      expect(character.clipMovesHips("due.knock", 0)).toBe(false);
+      await character.addClip("sleep.floor", sampleVrma());
+      expect(character.clipMovesHips("sleep.floor", 0)).toBe(true);
     }, 30_000);
   }
 

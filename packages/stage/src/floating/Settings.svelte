@@ -301,7 +301,7 @@
           <p class="note">Drop .vrma animation files onto her. They are kept in this folder:</p>
           <p class="mono">{her.clipsFolder ?? "(this run has no folder)"}</p>
           <p class="note">In use: {her.clips.join(", ") || "none"}</p>
-          <p class="note">Names: idle.stand, idle.look_around, idle.shift_weight, idle.stretch, idle.tilt_head, reaction.pat, reaction.poke, reaction.alert, gesture.talk, sit.edge, held.dangle, dance. For several clips in one place, add a name: dance.salsa, dance.shuffle.</p>
+          <p class="note">Names: idle.stand, idle.look_around, idle.shift_weight, idle.stretch, idle.tilt_head, idle.yawn, reaction.pat, reaction.poke, reaction.alert, gesture.talk, sit.edge, sit.floor, sleep.floor, held.dangle, dance, due.knock. For several clips in one place, add a name: dance.salsa, dance.shuffle.</p>
           <Row><label class="grow" for="life">Life simulation (no longer developed)</label><Switch id="life" bind:checked={her.lifeSimulation} onchange={apply} /></Row>
         </Card>
       {/if}

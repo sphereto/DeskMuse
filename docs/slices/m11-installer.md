@@ -1,7 +1,7 @@
 # M11: the installer and first release
 
-Status: built. Installing, upgrading and removing were tried under Wine, where the program itself cannot start. The program's
-side (one copy, `--quit`) was tried on Linux. The first CI run is the first real Windows try. No release has been made yet.
+Status: built. Installing, upgrading and removing were tried under Wine, where the program itself cannot start. CI has
+since installed, started, upgraded and removed it on Windows. No release has been made yet.
 
 ## Built (ADR-0044)
 

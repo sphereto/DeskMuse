@@ -1,50 +1,60 @@
-// Builds a tiny .vrma file in memory: the left upper arm is raised out to the side and the hips are lowered.
-// Used by the tests, and handy for trying clips out before real ones exist.
+// Builds tiny .vrma files in memory. Used by the tests, and handy for trying clips out before real ones exist.
 
+type Turn = [x: number, y: number, z: number, w: number];
+
+/** A turn of `angle` radians about one axis. */
+export function about(axis: "x" | "y" | "z", angle: number): Turn {
+  const s = Math.sin(angle / 2);
+  return [axis === "x" ? s : 0, axis === "y" ? s : 0, axis === "z" ? s : 0, Math.cos(angle / 2)];
+}
+
+/** The left upper arm is raised out to the side and the hips are lowered, for a second. */
 export function sampleVrma(): ArrayBuffer {
-  const times = [0, 1];
-  // Left arm up: a turn about z. In a VRMA the figure faces +z with arms out in a T, so +1.2 rad is a raised arm.
-  const half = 0.6;
-  const arm = [0, 0, Math.sin(half), Math.cos(half), 0, 0, Math.sin(half), Math.cos(half)];
-  const hips = [0, 0.8, 0, 0, 0.8, 0];
-  const floats = new Float32Array([...times, ...arm, ...hips]);
+  // In a VRMA the figure faces +z with arms out in a T, so +1.2 rad about z is a raised left arm.
+  return makeVrma([0, 1], { leftUpperArm: [about("z", 1.2), about("z", 1.2)] }, 0.8);
+}
+
+/** A clip that turns bones (one turn per time), with the hips at a height if one is given. Standing is 1. */
+export function makeVrma(times: number[], turns: Record<string, Turn[]>, hips?: number): ArrayBuffer {
+  const bones = Object.keys(turns).filter((name) => name !== "hips");
+  const tracks = Object.entries(turns).map(([name, values]) => ({ name, path: "rotation", size: 4, values: values.flat() }));
+  if (hips !== undefined) {
+    tracks.push({ name: "hips", path: "translation", size: 3, values: times.flatMap(() => [0, hips, 0]) });
+  }
+  const floats = new Float32Array([...times, ...tracks.flatMap((t) => t.values)]);
+  let offset = times.length * 4;
+  const views = tracks.map((t) => {
+    const view = { buffer: 0, byteOffset: offset, byteLength: t.values.length * 4 };
+    offset += view.byteLength;
+    return view;
+  });
+  const node = (name: string): number => (name === "hips" ? 0 : bones.indexOf(name) + 1);
   const json = {
     asset: { version: "2.0" },
     extensionsUsed: ["VRMC_vrm_animation"],
     extensions: {
       VRMC_vrm_animation: {
         specVersion: "1.0",
-        humanoid: { humanBones: { hips: { node: 0 }, leftUpperArm: { node: 1 } } },
+        humanoid: { humanBones: Object.fromEntries(["hips", ...bones].map((name) => [name, { node: node(name) }])) },
       },
     },
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [
-      { name: "hips", translation: [0, 1, 0], children: [1] },
-      { name: "leftUpperArm", translation: [0.2, 0.4, 0] },
+      { name: "hips", translation: [0, 1, 0], children: bones.map(node) },
+      ...bones.map((name) => ({ name, translation: [0.2, 0.4, 0] })),
     ],
     animations: [
       {
-        channels: [
-          { sampler: 0, target: { node: 1, path: "rotation" } },
-          { sampler: 1, target: { node: 0, path: "translation" } },
-        ],
-        samplers: [
-          { input: 0, output: 1 },
-          { input: 0, output: 2 },
-        ],
+        channels: tracks.map((t, i) => ({ sampler: i, target: { node: node(t.name), path: t.path } })),
+        samplers: tracks.map((_, i) => ({ input: 0, output: i + 1 })),
       },
     ],
     buffers: [{ byteLength: floats.byteLength }],
-    bufferViews: [
-      { buffer: 0, byteOffset: 0, byteLength: 8 },
-      { buffer: 0, byteOffset: 8, byteLength: 32 },
-      { buffer: 0, byteOffset: 40, byteLength: 24 },
-    ],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: times.length * 4 }, ...views],
     accessors: [
-      { bufferView: 0, componentType: 5126, count: 2, type: "SCALAR", min: [0], max: [1] },
-      { bufferView: 1, componentType: 5126, count: 2, type: "VEC4" },
-      { bufferView: 2, componentType: 5126, count: 2, type: "VEC3" },
+      { bufferView: 0, componentType: 5126, count: times.length, type: "SCALAR", min: [times[0]], max: [times.at(-1)] },
+      ...tracks.map((t, i) => ({ bufferView: i + 1, componentType: 5126, count: times.length, type: t.size === 4 ? "VEC4" : "VEC3" })),
     ],
   };
   // A .glb file: a 12-byte header, then a JSON chunk and a binary chunk, each padded to four bytes.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ClipBlender, FADE_S, ReactionTail, wantedClip, type ClipShelf, type Doing } from "./clips";
+import { ClipBlender, FADE_S, knocksIn, ReactionTail, wantedClip, type ClipShelf, type Doing } from "./clips";
 
 const shelf = (count: number, seconds = 2): ClipShelf => ({ count: () => count, seconds: () => seconds });
 
@@ -21,6 +21,36 @@ describe("wantedClip", () => {
     expect(wantedClip({ ...standing, gesture: { slot: "idle.stretch", time: 1 } }, onlyStand)).toBeNull();
     expect(wantedClip({ ...standing, react: { kind: "groggy", elapsedMs: 0 } }, all)).toBeNull();
     expect(wantedClip({ ...standing, otherPose: true }, all)).toBeNull();
+  });
+});
+
+describe("on the floor and filling the screen", () => {
+  it("has clips of its own, which nothing but being held interrupts", () => {
+    expect(wantedClip({ ...standing, settled: "sleep" }, all)?.slot).toBe("sleep.floor");
+    expect(wantedClip({ ...standing, settled: "sit" }, all)?.slot).toBe("sit.floor");
+    expect(wantedClip({ ...standing, settled: "sleep" }, (slot) => slot === "idle.stand")).toBeNull();
+    expect(wantedClip({ ...standing, knocking: 0.4, otherPose: true }, all)).toEqual({ slot: "due.knock", time: 0.4 });
+    expect(wantedClip({ ...standing, knocking: null, otherPose: true }, all)).toBeNull();
+  });
+});
+
+describe("knocksIn", () => {
+  const step = 1 / 60;
+  const sample = (z: (t: number) => number, seconds: number) => Array.from({ length: seconds * 60 }, (_, i) => z(i * step));
+  /** The fist comes up to 0.3 m, draws back, and hits at 0.35 m on every beat. */
+  const knocking = (t: number) => (t < 0.5 ? 0.6 * t : 0.3 + 0.05 * Math.abs(Math.sin((t - 0.5) * Math.PI * 4)));
+
+  it("finds each hit, and not the raising of the fist", () => {
+    const times = knocksIn(sample((t) => (t < 1 ? knocking(t) : 0.3 - 0.3 * (t - 1)), 2), step);
+    expect(times).toHaveLength(2);
+    expect(times[0]).toBeCloseTo(0.625, 1);
+    expect(times[1]).toBeCloseTo(0.875, 1);
+  });
+
+  it("finds nothing in a hand that only trembles or rests", () => {
+    expect(knocksIn(sample((t) => 0.3 + 0.004 * Math.sin(t * 40), 2), step)).toEqual([]);
+    expect(knocksIn(sample(() => 0.1, 1), step)).toEqual([]);
+    expect(knocksIn([], step)).toEqual([]);
   });
 });
 

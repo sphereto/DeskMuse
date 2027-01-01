@@ -25,6 +25,8 @@ export interface LoomFrame {
   knock: number;
   /** True in the one frame in which her knuckles hit. */
   hit: boolean;
+  /** How far into her knocking clip she is, in seconds, when she has one and it is playing. */
+  clip: number | null;
 }
 
 export const VANISH_S = 0.45;
@@ -35,6 +37,16 @@ export const BACK_S = 0.45;
 /** Unanswered, she goes back to her place after this long. An alarm calls again every minute, so she stays. */
 export const STAY_S = 60;
 export const ALARM_STAY_S = 75;
+
+/** An animation clip that does the knocking: how long it is, and when it hits. */
+export interface KnockClip {
+  seconds: number;
+  hits: number[];
+}
+/** She rests at least this long between two rounds, however long the clip. */
+const CLIP_REST_S = 1;
+/** The clip fades out over its last moments. */
+const CLIP_FADE_S = 0.25;
 
 /** One round of knocking: raise the fist, hit a few times, lower it. */
 const RAISE_S = 0.25;
@@ -81,6 +93,8 @@ export class Loom {
   private leaving = false;
   private stayed = 0;
   private round = 0;
+  /** The clip of this round. Kept to its end, whichever is up next. */
+  private knocking: KnockClip | null = null;
   private from = 1;
   private up = 0;
 
@@ -111,8 +125,9 @@ export class Loom {
   }
 
   /** `ready` is false while the user is holding her or she is busy with something they are in the middle of. */
-  update(dt: number, ready: boolean): LoomFrame {
+  update(dt: number, ready: boolean, knocking: KnockClip | null = null): LoomFrame {
     let hit = false;
+    let clip: number | null = null;
     let knock = 0;
     this.time += dt;
     switch (this.phase) {
@@ -146,9 +161,17 @@ export class Loom {
           this.sink();
           break;
         }
-        const count = hits(due.times);
         const before = this.round;
+        if (before === 0) this.knocking = knocking;
         this.round += dt;
+        const own = this.knocking;
+        if (own) {
+          hit = own.hits.some((at) => before < at && at <= this.round);
+          if (this.round < own.seconds - CLIP_FADE_S) clip = this.round;
+          if (this.round >= Math.max(knockEvery(due), own.seconds + CLIP_REST_S)) this.round = 0;
+          break;
+        }
+        const count = hits(due.times);
         const beat = (t: number): number => Math.min(count, Math.max(0, Math.floor((t - RAISE_S) / HIT_EVERY_S)));
         hit = beat(this.round) > beat(before);
         const { weight, pulse } = knockAt(this.round, count);
@@ -170,7 +193,7 @@ export class Loom {
     const seconds: Partial<Record<LoomPhase, number>> = { vanish: VANISH_S, gone: GONE_S, rise: RISE_S, sink: SINK_S, back: BACK_S };
     const length = seconds[this.phase];
     const big = this.phase === "gone" || this.phase === "rise" || this.phase === "here" || this.phase === "sink";
-    return { phase: this.phase, t: length ? Math.min(1, this.time / length) : 0, big, up: big ? this.up : 0, knock, hit };
+    return { phase: this.phase, t: length ? Math.min(1, this.time / length) : 0, big, up: big ? this.up : 0, knock, hit, clip };
   }
 
   private sink(): void {

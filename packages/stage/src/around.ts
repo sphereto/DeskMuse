@@ -27,6 +27,10 @@ export class Around {
     return this.now.doing === "work";
   }
 
+  get sleepy(): boolean {
+    return this.now.late;
+  }
+
   /** Call every frame. `touched`: she is being touched, held or talked to. */
   posture(nowMs: number, touched: boolean): "sit" | "sleep" | null {
     if (touched) {

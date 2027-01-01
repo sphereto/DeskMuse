@@ -49,6 +49,30 @@ describe("Loom", () => {
     expect(counts[1]).toBeLessThan(counts[2]!);
   });
 
+  it("follows her own knocking clip: its length, its hits, and a rest before the next round", () => {
+    const loom = new Loom();
+    loom.call(tea);
+    const clip = { seconds: 20, hits: [1, 1.5, 2] };
+    let [hits, last, rounds] = [0, 0, 0];
+    for (let t = 0; t < 30; t += 1 / 60) {
+      const frame = loom.update(1 / 60, true, clip);
+      expect(frame.knock).toBe(0);
+      if (frame.hit) hits++;
+      if (frame.clip !== null && last === 0) rounds++;
+      last = frame.clip ?? 0;
+      expect(last).toBeLessThan(clip.seconds);
+    }
+    // One whole clip, a rest, and the start of the second.
+    expect([hits, rounds]).toEqual([6, 2]);
+  });
+
+  it("keeps a round's clip to its end when another is up next", () => {
+    const loom = new Loom();
+    loom.call(tea);
+    for (let t = 0; t < 4; t += 1 / 60) loom.update(1 / 60, true, { seconds: 1, hits: [0.5] });
+    expect(loom.update(1 / 60, true, { seconds: 30, hits: [] }).clip).toBeNull();
+  });
+
   it("waits until the user lets go of her", () => {
     const loom = new Loom();
     loom.call(tea);

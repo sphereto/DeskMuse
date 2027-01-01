@@ -3,7 +3,7 @@
 // Each gesture has a slot name ("idle.stretch" and so on). The movements here are made in code; an animation clip
 // for a slot replaces that code later, and the timing below stays. No three.js here, so it is easy to test.
 
-export type IdleSlot = "idle.look_around" | "idle.shift_weight" | "idle.stretch" | "idle.tilt_head";
+export type IdleSlot = "idle.look_around" | "idle.shift_weight" | "idle.stretch" | "idle.tilt_head" | "idle.yawn";
 
 /** Offsets added on top of her standing pose. Angles in radians, lengths in meters. */
 export interface IdlePose {
@@ -23,6 +23,8 @@ export interface IdlePose {
   eyesClosed: number;
   /** A soft smile, 0 to 1. */
   smile: number;
+  /** Her mouth, 0 shut to 1 wide open. */
+  mouth: number;
   /** 0: she watches the pointer as usual. 1: the gesture has her head, and the pointer is ignored. */
   attention: number;
 }
@@ -37,6 +39,7 @@ export const STILL: IdlePose = {
   chestPitch: 0,
   eyesClosed: 0,
   smile: 0,
+  mouth: 0,
   attention: 0,
 };
 
@@ -45,6 +48,7 @@ export const IDLE_SECONDS: Record<IdleSlot, number> = {
   "idle.shift_weight": 6,
   "idle.stretch": 4,
   "idle.tilt_head": 3,
+  "idle.yawn": 3.6,
 };
 
 const smooth = (t: number): number => {
@@ -78,6 +82,21 @@ export function gesturePose(slot: IdleSlot, t: number, side: number): IdlePose {
       const e = swell(t, total, 0.6, 0.8);
       return { ...STILL, headRoll: 0.3 * side * e, smile: 0.5 * e };
     }
+    case "idle.yawn": {
+      // Breathing in slowly with her head going back, then letting it out and sinking a little.
+      const e = swell(t, total, 1.3, 1.1);
+      const after = swell(t - 2.2, total - 2.2, 0.7, 0.7);
+      return {
+        ...STILL,
+        mouth: smooth((e - 0.25) / 0.75),
+        eyesClosed: smooth(e * 1.6),
+        headPitch: -0.24 * e + 0.12 * after,
+        headRoll: 0.08 * side * e,
+        chestPitch: -0.09 * e + 0.05 * after,
+        armRaise: 0.12 * e,
+        attention: e,
+      };
+    }
   }
 }
 
@@ -104,6 +123,13 @@ export interface IdleSignals {
   free: boolean;
   /** The pointer is near her: she should watch it rather than look around. */
   engaged: boolean;
+  /** It is the middle of the night. She yawns then, and never otherwise. */
+  sleepy?: boolean;
+}
+
+/** Her face during a gesture whose moving is done by a clip: clips carry no faces. */
+function faceOf(pose: IdlePose): IdlePose {
+  return { ...STILL, eyesClosed: pose.eyesClosed, mouth: pose.mouth, smile: pose.smile, attention: pose.attention };
 }
 
 /** Decides when to make which gesture. Feed it every frame. */
@@ -154,19 +180,26 @@ export class IdleDirector {
       }
     } else if (signals.free) {
       this.wait -= dt;
-      if (this.wait <= 0) this.start(signals.engaged);
+      if (this.wait <= 0) this.start(signals);
     }
 
     const sway = mix(STILL, swayPose(this.time), this.gate);
     const now = this.playing;
-    return now && !this.clips.has(now.slot) ? mix(sway, gesturePose(now.slot, now.t, now.side), this.gestureGate) : sway;
+    if (!now) return sway;
+    const seconds = this.clips.get(now.slot);
+    if (seconds === undefined) return mix(sway, gesturePose(now.slot, now.t, now.side), this.gestureGate);
+    // Only a yawn needs a face to be one. It is stretched or squeezed to the clip's length.
+    if (now.slot !== "idle.yawn") return sway;
+    return mix(sway, faceOf(gesturePose(now.slot, (now.t / seconds) * IDLE_SECONDS[now.slot], now.side)), this.gestureGate);
   }
 
-  private start(engaged: boolean): void {
+  private start({ engaged, sleepy }: IdleSignals): void {
     const choices = (Object.keys(IDLE_SECONDS) as IdleSlot[]).filter(
-      (slot) => slot !== this.last && !(engaged && slot === "idle.look_around"),
+      (slot) => slot !== this.last && slot !== "idle.yawn" && !(engaged && slot === "idle.look_around"),
     );
-    const slot = choices[Math.min(choices.length - 1, Math.floor(this.random() * choices.length))]!;
+    // Every other gesture at night.
+    const yawns = sleepy && this.last !== "idle.yawn";
+    const slot = yawns ? "idle.yawn" : choices[Math.min(choices.length - 1, Math.floor(this.random() * choices.length))]!;
     this.last = slot;
     this.gestureGate = 1;
     this.playing = { slot, t: 0, side: this.random() < 0.5 ? -1 : 1, cancelled: false };

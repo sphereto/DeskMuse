@@ -1,5 +1,5 @@
 import type * as THREE from "three";
-import type { ClipLayer, ClipSlot } from "./clips";
+import type { ClipLayer, ClipSlot, Knocks } from "./clips";
 import type { IdlePose } from "./idle";
 import type { DanceLimbs } from "./dance";
 import type { Emote } from "./reactions";
@@ -67,8 +67,8 @@ export interface Character {
   readonly seatOffsetM: number;
   /** World position of the head, used as the gaze origin. */
   headPosition(target: THREE.Vector3): THREE.Vector3;
-  /** World position of her right fist. */
-  fistPosition(target: THREE.Vector3): THREE.Vector3;
+  /** World position of one of her fists, normally the right one. */
+  fistPosition(target: THREE.Vector3, hand?: "left" | "right"): THREE.Vector3;
   update(input: CharacterInput): void;
   /** Adds a .vrma file to a slot and returns its number there, from 0. Throws if it cannot be used. */
   addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<number>;
@@ -76,6 +76,10 @@ export interface Character {
   clipCount(slot: ClipSlot): number;
   /** How long one of a slot's clips lasts, or null when there is no such clip. */
   clipSeconds(slot: ClipSlot, variant?: number): number | null;
+  /** Whether the clip sets how high her hips are. */
+  clipMovesHips(slot: ClipSlot, variant: number): boolean;
+  /** When a knocking clip hits, or null when it has no such moment. */
+  clipKnocks(variant: number): Knocks | null;
   /** Forget physics history. Call after moving the character, or hair and cloth would be flung to catch up. */
   resetPhysics(): void;
   segments(): BodySegment[];

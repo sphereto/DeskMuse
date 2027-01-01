@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMHumanBoneName, VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { BodySegment, Character, CharacterInput } from "./character";
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, type VRMAnimation } from "@pixiv/three-vrm-animation";
-import { LOOPING, type ClipLayer, type ClipSlot } from "./clips";
+import { knocksIn, LOOPING, type ClipLayer, type ClipSlot, type Knocks } from "./clips";
 import { TARGET_HEIGHT_M } from "./character";
 import type { DanceLimbs } from "./dance";
 import { EXPRESSIONS } from "./reactions";
@@ -80,7 +80,14 @@ interface BoneClip {
   seconds: number;
   turns: { node: THREE.Object3D; name: string; at: THREE.Interpolant }[];
   hips: { node: THREE.Object3D; at: THREE.Interpolant } | null;
+  /** Worked out for knocking clips only. */
+  knocks: Knocks | null;
 }
+
+/** How finely a knocking clip is searched for its hits. */
+const KNOCK_STEP_S = 1 / 60;
+/** A clip longer than this is not searched to its end. */
+const KNOCK_SEARCH_S = 30;
 
 export class VrmCharacter implements Character {
   private readonly clips = new Map<ClipSlot, BoneClip[]>();
@@ -145,6 +152,38 @@ export class VrmCharacter implements Character {
     return this.clips.get(slot)?.[variant]?.seconds ?? null;
   }
 
+  clipMovesHips(slot: ClipSlot, variant: number): boolean {
+    return !!this.clips.get(slot)?.[variant]?.hips;
+  }
+
+  clipKnocks(variant: number): Knocks | null {
+    return this.clips.get("due.knock")?.[variant]?.knocks ?? null;
+  }
+
+  /** Runs through the clip on her bones, out of sight, and watches how far forward each hand comes. */
+  private findKnocks(clip: BoneClip): Knocks | null {
+    const { humanoid } = this.vrm;
+    const before = humanoid.getNormalizedPose();
+    humanoid.resetNormalizedPose();
+    const spot = new THREE.Vector3();
+    const count = Math.ceil(Math.min(clip.seconds, KNOCK_SEARCH_S) / KNOCK_STEP_S) + 1;
+    const forward = { left: [] as number[], right: [] as number[] };
+    for (let i = 0; i < count; i++) {
+      const time = Math.min(i * KNOCK_STEP_S, clip.seconds);
+      for (const { node, at } of clip.turns) node.quaternion.fromArray(at.evaluate(time) as unknown as number[]);
+      for (const hand of ["left", "right"] as const) {
+        // `fistPosition` is in the world; in her own space forward is z, whichever way she is turned.
+        forward[hand].push(this.root.worldToLocal(this.fistPosition(spot, hand)).z * this.scale);
+      }
+    }
+    humanoid.resetNormalizedPose();
+    humanoid.setNormalizedPose(before);
+    const reach = (hand: "left" | "right"): number => Math.max(...forward[hand]);
+    const hand = reach("left") > reach("right") ? "left" : "right";
+    const times = knocksIn(forward[hand], KNOCK_STEP_S);
+    return times.length > 0 ? { times, hand } : null;
+  }
+
   clearClips(): void {
     // Bones only a clip moved go back to rest first, because nothing else would put them back.
     this.resetUnposed();
@@ -171,7 +210,7 @@ export class VrmCharacter implements Character {
       const node = this.vrm.humanoid.getNormalizedBoneNode(name);
       if (node) names.set(node.name, name);
     }
-    const bones: BoneClip = { seconds: clip.duration, turns: [], hips: null };
+    const bones: BoneClip = { seconds: clip.duration, turns: [], hips: null, knocks: null };
     for (const track of clip.tracks) {
       const [nodeName, property] = [track.name.slice(0, track.name.lastIndexOf(".")), track.name.slice(track.name.lastIndexOf(".") + 1)];
       const name = names.get(nodeName);
@@ -183,6 +222,7 @@ export class VrmCharacter implements Character {
       else if (property === "position" && name === "hips") bones.hips = { node, at };
     }
     if (bones.turns.length === 0) throw new Error("the clip moves none of her bones");
+    if (slot === "due.knock") bones.knocks = this.findKnocks(bones);
     const clips = this.clips.get(slot) ?? [];
     this.clips.set(slot, clips);
     return clips.push(bones) - 1;
@@ -217,9 +257,10 @@ export class VrmCharacter implements Character {
     return head ? head.getWorldPosition(target) : target.set(0, TARGET_HEIGHT_M * 0.9, 0);
   }
 
-  fistPosition(target: THREE.Vector3): THREE.Vector3 {
+  fistPosition(target: THREE.Vector3, side: "left" | "right" = "right"): THREE.Vector3 {
     this.root.updateMatrixWorld(true);
-    const hand = this.vrm.humanoid.getNormalizedBoneNode("rightMiddleProximal") ?? this.vrm.humanoid.getNormalizedBoneNode("rightHand");
+    const { humanoid } = this.vrm;
+    const hand = humanoid.getNormalizedBoneNode(`${side}MiddleProximal`) ?? humanoid.getNormalizedBoneNode(`${side}Hand`);
     return hand ? hand.getWorldPosition(target) : this.headPosition(target);
   }
 

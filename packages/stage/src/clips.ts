@@ -9,19 +9,33 @@ export const CLIP_SLOTS = [
   "idle.shift_weight",
   "idle.stretch",
   "idle.tilt_head",
+  "idle.yawn",
   "reaction.pat",
   "reaction.poke",
   "reaction.alert",
   "gesture.talk",
   "sit.edge",
+  "sit.floor",
+  "sleep.floor",
   "held.dangle",
   "dance",
+  "due.knock",
 ] as const;
 
 export type ClipSlot = (typeof CLIP_SLOTS)[number];
 
 /** These repeat for as long as they are wanted; the others play once. */
-export const LOOPING: ReadonlySet<ClipSlot> = new Set<ClipSlot>(["idle.stand", "sit.edge", "held.dangle", "dance"]);
+export const LOOPING: ReadonlySet<ClipSlot> = new Set<ClipSlot>([
+  "idle.stand",
+  "sit.edge",
+  "sit.floor",
+  "sleep.floor",
+  "held.dangle",
+  "dance",
+]);
+
+/** On the floor the clip itself says how high her hips are, so she can sit, kneel or lie down. */
+export const ON_FLOOR: ReadonlySet<ClipSlot> = new Set<ClipSlot>(["sit.floor", "sleep.floor"]);
 
 /** A clip that should be showing. `time` is how far into a play-once clip she is; loops keep their own time. */
 export interface Wanted {
@@ -42,7 +56,11 @@ export interface ClipLayer {
 export interface Doing {
   held: boolean;
   perched: boolean;
-  /** Walking, resting or hiding: none of those has a slot. */
+  /** On the floor: watching a video with the user, or asleep. */
+  settled?: "sit" | "sleep" | null;
+  /** She fills the screen and is knocking on it: how far into it she is, in seconds. */
+  knocking?: number | null;
+  /** Walking or hiding, or filling the screen: none of those has a slot. */
   otherPose: boolean;
   /** Music is playing and she is free to dance. */
   dancing: boolean;
@@ -70,13 +88,48 @@ export function wantedClip(doing: Doing, has: (slot: ClipSlot) => boolean): Want
   const pick = (slot: ClipSlot | undefined, time = 0): Wanted | null => (slot && has(slot) ? { slot, time } : null);
   if (doing.held) return pick("held.dangle");
   if (doing.perched) return pick("sit.edge");
+  if (doing.knocking != null) return pick("due.knock", doing.knocking);
   if (doing.otherPose) return null;
+  if (doing.settled) return pick(doing.settled === "sleep" ? "sleep.floor" : "sit.floor");
   if (doing.react) return pick(REACTION_SLOTS[doing.react.kind], doing.react.elapsedMs / 1000);
   if (doing.tail) return doing.tail;
   // Dancing without a clip is made in code, which the standing loop would cover.
   if (doing.dancing) return pick("dance");
   if (doing.gesture) return pick(doing.gesture.slot, doing.gesture.time);
   return pick("idle.stand");
+}
+
+/** When her knuckles meet the glass in a knocking clip, and which hand does it. */
+export interface Knocks {
+  times: number[];
+  hand: "left" | "right";
+}
+
+/** A hand has to come forward at least this far (meters), and about as far as it ever does, to count as a knock. */
+const KNOCK_TRAVEL_M = 0.02;
+/** Hits closer together than this (seconds) are one hit. */
+const KNOCK_GAP_S = 0.09;
+
+/**
+ * Finds the knocks in how far forward a hand is, sampled every `step` seconds: the moments it stops coming forward and
+ * goes back. Raising the fist also ends in such a moment, but not as far out as the glass.
+ */
+export function knocksIn(forward: number[], step: number): number[] {
+  const glass = Math.max(...forward) - KNOCK_TRAVEL_M;
+  const times: number[] = [];
+  let low = forward[0] ?? 0;
+  let top = { at: 0, z: -Infinity };
+  forward.forEach((z, at) => {
+    if (z > top.z) top = { at, z };
+    // It went back far enough for the furthest point to have been a hit.
+    if (top.z - z >= KNOCK_TRAVEL_M / 2) {
+      const time = top.at * step;
+      if (top.z >= glass && top.z - low >= KNOCK_TRAVEL_M && time - (times.at(-1) ?? -1) >= KNOCK_GAP_S) times.push(time);
+      low = z;
+      top = { at, z };
+    }
+  });
+  return times;
 }
 
 /** Seconds to fade a clip in or out. */

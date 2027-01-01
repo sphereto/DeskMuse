@@ -13,19 +13,23 @@ use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager};
 
 /// The slots a clip can fill. The renderer has the same list (`packages/stage/src/clips.ts`).
-const SLOTS: [&str; 12] = [
+const SLOTS: [&str; 16] = [
     "idle.stand",
     "idle.look_around",
     "idle.shift_weight",
     "idle.stretch",
     "idle.tilt_head",
+    "idle.yawn",
     "reaction.pat",
     "reaction.poke",
     "reaction.alert",
     "gesture.talk",
     "sit.edge",
+    "sit.floor",
+    "sleep.floor",
     "held.dangle",
     "dance",
+    "due.knock",
 ];
 /// Far more than any clip needs; a bigger file is a mistake.
 const MAX_BYTES: u64 = 20 * 1024 * 1024;

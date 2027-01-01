@@ -70,6 +70,7 @@ The owner is making these. Humanoid VRMA, in place (no root motion). Any can be 
 | M2 | `reaction.alert` (the wave) |
 | M3 | `listen.attentive` (loop) |
 | M7 | `dance` (loop), `gesture.talk` |
+| M9 | `due.knock`, `sleep.floor` (loop), `idle.yawn`, `sit.floor` (loop) |
 
 Details for authoring are in `../guides/animation-authoring.md`.
 

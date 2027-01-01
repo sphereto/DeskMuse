@@ -171,6 +171,14 @@ export class PlaceholderCharacter implements Character {
     return null;
   }
 
+  clipMovesHips(): boolean {
+    return false;
+  }
+
+  clipKnocks(): null {
+    return null;
+  }
+
   resetPhysics(): void {}
 
   segments(): BodySegment[] {
