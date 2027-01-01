@@ -48,6 +48,7 @@ impl SurfacesState {
 pub fn run(window: WebviewWindow, app: AppHandle, alive: Arc<AtomicBool>) {
     let mut geometry = crate::read_geometry(&window);
     let mut stage_size = stage_size_css(&window, geometry.scale);
+    let mut headroom = headroom_px(&app);
     let mut last_geometry_check = Instant::now();
     let mut last: Option<Places> = None;
     let mut last_change = Instant::now();
@@ -57,6 +58,7 @@ pub fn run(window: WebviewWindow, app: AppHandle, alive: Arc<AtomicBool>) {
         if last_geometry_check.elapsed() >= Duration::from_secs(1) {
             last_geometry_check = Instant::now();
             geometry = crate::read_geometry(&window);
+            headroom = headroom_px(&app);
             let size = stage_size_css(&window, geometry.scale);
             if size != stage_size && crate::logging() {
                 eprintln!(
@@ -70,7 +72,7 @@ pub fn run(window: WebviewWindow, app: AppHandle, alive: Arc<AtomicBool>) {
         let rects = to_stage_pixels(&geometry, platform_win::top_level_windows());
         let (width, height) = stage_size;
         let found = Places {
-            perches: perches(&rects, width, height, crate::FLOOR_MARGIN_PX),
+            perches: perches(&rects, width, height, crate::FLOOR_MARGIN_PX, headroom),
             hideouts: hideouts(&rects, width, height, crate::FLOOR_MARGIN_PX),
         };
         if last.as_ref() != Some(&found) {
@@ -104,6 +106,11 @@ pub fn run(window: WebviewWindow, app: AppHandle, alive: Arc<AtomicBool>) {
     // The Stage is gone, so there is no screen to sit on any more.
     app.state::<SurfacesState>().set(Places::default());
     app.state::<EngineHandle>().set_surfaces(Places::default());
+}
+
+/// How much of her is above the edge she sits on.
+fn headroom_px(app: &AppHandle) -> f64 {
+    0.85 * 200.0 * crate::saved_settings(app).size()
 }
 
 /// The Stage's size in CSS pixels (physical pixels divided by the display scale). The Stage is created to cover its

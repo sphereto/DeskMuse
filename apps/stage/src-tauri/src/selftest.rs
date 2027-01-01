@@ -5,11 +5,20 @@
 //! speech recognition, `wait <seconds>` pauses, `getspeech` presses the settings panel's speech download button,
 //! `answer [minutes]` presses "Done" (or "more minutes") for what is due,
 //! `copied` prints the text on the clipboard, `yes` presses the button that allows what she asks,
-//! `drop <file>` acts as if the file was dropped on her.
+//! `drop <file>` acts as if the file was dropped on her, `mark <name>` prints the name for the test script to see,
+//! `cover` and `uncover` act as if a full-screen app opened and closed.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
+
+/// Acting as if a full-screen app is in front.
+static COVERED: AtomicBool = AtomicBool::new(false);
+
+pub fn covered() -> bool {
+    COVERED.load(Ordering::Relaxed)
+}
 
 pub fn spawn(app: &AppHandle) {
     if !cfg!(debug_assertions) {
@@ -63,6 +72,9 @@ fn step(app: &AppHandle, line: &str) {
             Ok(()) => eprintln!("[selftest] speech files are ready"),
             Err(e) => eprintln!("[selftest] could not get the speech files: {e}"),
         },
+        "mark" => eprintln!("[selftest] mark {rest}"),
+        "cover" => COVERED.store(true, Ordering::Relaxed),
+        "uncover" => COVERED.store(false, Ordering::Relaxed),
         "" => {}
         other => eprintln!("[selftest] unknown step: {other}"),
     }

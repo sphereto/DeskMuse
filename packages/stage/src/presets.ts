@@ -49,7 +49,7 @@ export const CALM_TO_SLEEP_MS = 300_000;
 export interface TierSignals {
   /** Window hidden, or a full-screen app is in front. */
   hidden: boolean;
-  /** Pointer close to her, or a click / reaction in progress. */
+  /** Pointer moving close to her (one that only rests there does not count), or she is held or speaking. */
   engaged: boolean;
 }
 

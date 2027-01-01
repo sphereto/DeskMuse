@@ -8,8 +8,8 @@ turn gravity on). Not run on Windows.
 1. Start her. She stands and stays; she no longer walks, rests or sleeps on her own.
 2. Drag her anywhere. She dips, springs back and stays there, also after a restart.
 3. Drag her past a side of the screen: she hides at that height, and peeks when the pointer comes near.
-4. Chat window → **Settings** → tick **Fall to the taskbar or windows when I let go**. She drops, and dragging onto a
-   title bar makes her sit on it.
+4. Chat window → **Settings** → tick **Fall to the taskbar or windows when I let go**. She drops. (Sitting on a
+   window no longer needs this: `m13-on-your-windows.md`.)
 5. **Settings** → **Discontinued** → **Life simulation** brings the old behaviour back (it implies gravity).
 
 ## Notes

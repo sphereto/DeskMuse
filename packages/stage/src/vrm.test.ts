@@ -303,6 +303,38 @@ describe("VrmCharacter clips", () => {
     ["a 1.0 model", loadFixture],
     ["the built-in 0.x model", shipped],
   ] as const) {
+    it(`adds what she does while she sits to the sitting clip on ${what}`, async () => {
+      const character = await VrmCharacter.fromBuffer(load());
+      const pose = (clip: boolean, idle: Partial<typeof CALM.idle>, slump = 0) => {
+        character.update({
+          dt: 1 / 60, time: 1, gaze: { yaw: 0, pitch: 0 }, blink: 0, mouth: 0, breath: 0,
+          lookTarget: new THREE.Vector3(0, 1, 3),
+          walk: { blend: 0, phase: 0 },
+          ...CALM,
+          sit: 1,
+          slump,
+          idle: { ...CALM.idle, ...idle },
+          clips: clip ? [{ slot: "sit.edge", variant: 0, time: 0.5, weight: 1 }] : [],
+        });
+        return { hand: handHeight(character), head: character.headPosition(new THREE.Vector3()) };
+      };
+      const none = about("z", 0);
+      await character.addClip("sit.edge", makeVrma([0, 1], { leftUpperArm: [about("z", -1.2), about("z", -1.2)], spine: [none, none] }));
+      const rest = pose(true, {});
+      expect(pose(true, { armRaise: 2 }).hand).toBeGreaterThan(rest.hand + 0.2);
+      expect(pose(true, {}, 1).head.z).toBeGreaterThan(rest.head.z + 0.03);
+      // To the same side as without a clip.
+      const [with_, without] = [pose(true, { spineRoll: 0.3 }).head.x, pose(false, { spineRoll: 0.3 }).head.x];
+      expect(Math.abs(with_)).toBeGreaterThan(0.03);
+      expect(Math.sign(with_)).toBe(Math.sign(without));
+      expect(pose(true, {}).hand).toBeCloseTo(rest.hand, 2);
+    }, 30_000);
+  }
+
+  for (const [what, load] of [
+    ["a 1.0 model", loadFixture],
+    ["the built-in 0.x model", shipped],
+  ] as const) {
     it(`finds the knocks in a clip on ${what}, and leaves her as she was`, async () => {
       const character = await VrmCharacter.fromBuffer(load());
       character.root.rotation.y = 0.5; // whichever way she is turned

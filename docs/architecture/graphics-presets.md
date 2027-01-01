@@ -23,7 +23,7 @@ on battery (checked once a second). A change applies at once, except anti-aliasi
 
 | Tier | When |
 |---|---|
-| ACTIVE | Pointer near her, interaction, reaction |
+| ACTIVE | Pointer moving near her (not just resting there), interaction, reaction |
 | IDLE | Ambient standing |
 | RESTING | Calm for a while |
 | SLEEP | Calm for a long while (later: she is asleep) |

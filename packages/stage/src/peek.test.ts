@@ -14,7 +14,7 @@ describe("where she can be let go", () => {
   });
 
   it("does not catch her in passing", () => {
-    const snap = new Snap();
+    const snap = new Snap<Hideout>((at) => `${at.id}`);
     expect(snap.update(0.1, all[0]!)).toBeNull();
     expect(snap.update(0.15, all[1]!)).toBeNull();
     expect(snap.update(0.15, all[1]!)).toBeNull();

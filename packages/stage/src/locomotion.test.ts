@@ -125,7 +125,10 @@ describe("windows", () => {
 
   it("sits on a window", () => {
     const sit: Directive = { type: "perch", windowId: 7, relX: 300, x: 600, y: 450 };
-    expect(poseAt(sit, 0)).toMatchObject({ x: 600, y: 450, mode: "perched", perch: { windowId: 7, relX: 300 } });
+    expect(poseAt(sit, 0)).toMatchObject({ x: 600, y: 450, mode: "perched", perch: { windowId: 7, relX: 300 }, react: null });
+    const poked: Directive = { ...sit, react: { kind: "huff", startMs: 1000, durationMs: 500 } };
+    expect(poseAt(poked, 1200)).toMatchObject({ mode: "perched", react: { kind: "huff", elapsedMs: 200 } });
+    expect(poseAt(poked, 1600).react).toBeNull();
   });
 });
 

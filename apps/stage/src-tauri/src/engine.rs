@@ -14,7 +14,7 @@ use heart::{Doing, Heart, Lines};
 use memory::Memory;
 use memory::vault::KeyKeeper;
 use planner::loose::{INSTRUCTIONS, Reading, needs_help, read_answer};
-use planner::quick::Hide;
+use planner::quick::{Hide, Sit};
 use planner::{Kind, TimeZone};
 use provider::ai::{Ai, Begin, Skip};
 use provider::budget::{Budget, BudgetConfig, Status};
@@ -46,12 +46,14 @@ const ACTIVITIES_JSON: &str = include_str!("../../../../characters/koharu/profil
 pub enum BodyEvent {
     /// The user picked her up (pressed on her and moved far enough to count as a drag).
     Grab { x: f64 },
-    /// The user let go, maybe at the side of a window.
+    /// The user let go, maybe at the side of a window, or on the top edge of the window `on`.
     Drop {
         x: f64,
         y: f64,
         #[serde(default)]
         behind: Option<Behind>,
+        #[serde(default)]
+        on: Option<u64>,
     },
     /// A press on her that did not turn into a drag.
     Poke,
@@ -645,6 +647,11 @@ pub fn temperament(settings: &Settings) -> &'static str {
 /// How far her head is above her feet, in Stage pixels (`PX_PER_METER` in stage.ts).
 fn head_px(app: &AppHandle) -> f64 {
     1.4 * 200.0 * crate::saved_settings(app).size()
+}
+
+/// How far below a window's edge her feet are when she gets up from it without moving her hips.
+fn stand_px(app: &AppHandle) -> f64 {
+    0.8 * 200.0 * crate::saved_settings(app).size()
 }
 
 fn is_fullscreen(app: &AppHandle) -> bool {
@@ -1421,8 +1428,9 @@ fn run(
             let sought = brain.is_seeking();
             let event = match body {
                 BodyEvent::Grab { x } => Some(brain.grab(now, x)),
-                BodyEvent::Drop { x, y, behind } => behind
+                BodyEvent::Drop { x, y, behind, on } => behind
                     .and_then(|b| brain.tuck(now, b.window_id, b.side, y, b.head))
+                    .or_else(|| brain.sit_on(now, on?, x, stand_px(app)))
                     .or_else(|| Some(brain.drop_at(now, x, y))),
                 BodyEvent::Poke => brain.poke(now),
                 BodyEvent::Pat => brain.pat(now),
@@ -1464,6 +1472,36 @@ fn run(
                     hiding = Hiding {
                         tried: hiding.tried,
                         seek_at: (key == "hide.seek").then(|| Instant::now() + COUNT_DOWN),
+                        ..Hiding::default()
+                    };
+                    let line = services.words(key).unwrap_or_else(|| "Okay.".into());
+                    let event = match event {
+                        Some(event) => brain.saying(event, &line),
+                        None => brain.announce(now, &line),
+                    };
+                    if crate::logging() {
+                        eprintln!(
+                            "[engine] {text:?}: {:?}{}",
+                            event.directive,
+                            say_for_log(&event)
+                        );
+                    }
+                    let _ = announce(app, event);
+                    continue;
+                }
+            }
+            if let Some(what) = planner::quick::sit(&text) {
+                let (event, key) = match what {
+                    Sit::Up => (brain.get_down(now), "sit.up"),
+                    Sit::Down if brain.is_sitting() || brain.can_sit() => {
+                        (brain.sit_down(now, stand_px(app)), "sit.go")
+                    }
+                    Sit::Down => (None, "sit.none"),
+                };
+                // "Get down" when she is not up there is ordinary talk.
+                if what != Sit::Up || event.is_some() {
+                    hiding = Hiding {
+                        tried: hiding.tried,
                         ..Hiding::default()
                     };
                     let line = services.words(key).unwrap_or_else(|| "Okay.".into());

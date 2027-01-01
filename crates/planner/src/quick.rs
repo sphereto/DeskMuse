@@ -112,6 +112,56 @@ pub fn tidy(text: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
+/// What comes before asking her to do something herself.
+fn without_lead(s: &str) -> &str {
+    let mut s = s;
+    for lead in [
+        "let's ",
+        "lets ",
+        "let us ",
+        "do you want to ",
+        "wanna ",
+        "i want to ",
+        "you can ",
+        "go and ",
+        "go ",
+    ] {
+        s = s.strip_prefix(lead).unwrap_or(s);
+    }
+    s
+}
+
+/// Sitting down on a window, and getting off it again.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Sit {
+    Down,
+    Up,
+}
+
+pub fn sit(text: &str) -> Option<Sit> {
+    let s = tidy(text);
+    let s = without_lead(&s);
+    if let Some(place) = s
+        .strip_prefix("sit ")
+        .map(|s| s.strip_prefix("down ").unwrap_or(s))
+        .and_then(|s| {
+            s.strip_prefix("on top of ")
+                .or_else(|| s.strip_prefix("on "))
+        })
+    {
+        let fits = ["the ", "a ", "my ", "this ", "that "]
+            .iter()
+            .any(|word| matches!(place.strip_prefix(word), Some("window" | "title bar")));
+        return fits.then_some(Sit::Down);
+    }
+    match s {
+        "sit" | "sit down" | "sit up there" | "take a seat" | "have a seat" => Some(Sit::Down),
+        "get down" | "come down" | "climb down" | "hop down" | "get off" | "get off the window"
+        | "get off my window" | "get up" | "stand up" => Some(Sit::Up),
+        _ => None,
+    }
+}
+
 /// Going behind a window, and coming out again.
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Hide {
@@ -123,19 +173,7 @@ pub enum Hide {
 
 pub fn hide(text: &str) -> Option<Hide> {
     let s = tidy(text).replace("hide-and-seek", "hide and seek");
-    let mut s = s.as_str();
-    for lead in [
-        "let's ",
-        "lets ",
-        "let us ",
-        "do you want to ",
-        "wanna ",
-        "i want to ",
-        "go and ",
-        "go ",
-    ] {
-        s = s.strip_prefix(lead).unwrap_or(s);
-    }
+    let s = without_lead(&s);
     match s {
         "hide"
         | "hide behind a window"
@@ -447,6 +485,28 @@ pub fn find_app<'a>(wanted: &str, names: impl IntoIterator<Item = &'a str>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sitting() {
+        for down in [
+            "Sit down!",
+            "sit on my window",
+            "Can you sit on top of the window?",
+            "go sit on that window",
+            "have a seat",
+        ] {
+            assert_eq!(sit(down), Some(Sit::Down), "{down}");
+        }
+        assert_eq!(sit("get down"), Some(Sit::Up));
+        for other in [
+            "sit on it",
+            "sit with me",
+            "my cat sits on the window",
+            "get down to work",
+        ] {
+            assert_eq!(sit(other), None, "{other}");
+        }
+    }
 
     #[test]
     fn hiding() {

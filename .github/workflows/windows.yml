@@ -120,3 +120,27 @@ jobs:
             test-results/*.log
             test-results/*.md
           retention-days: 14
+
+  # Leaves the built app alone for a few minutes and checks that it does not keep the computer busy.
+  load-test:
+    needs: package
+    if: inputs.profile != 'release'
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: DeskMuse-test-windows
+          path: app
+      - run: python scripts/load_test.py --exe app/stage-app.exe --out load-results
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: always()
+        with:
+          name: load-test-results
+          path: |
+            load-results/*.log
+            load-results/*.md
+          retention-days: 14

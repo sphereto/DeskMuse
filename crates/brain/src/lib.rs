@@ -14,6 +14,7 @@ pub mod conversation;
 pub mod life;
 mod profile;
 mod rng;
+mod sitting;
 pub mod surfaces;
 #[cfg(test)]
 mod tests;
@@ -165,6 +166,12 @@ pub enum Directive {
         rel_x: f64,
         x: f64,
         y: f64,
+        /// How far below the edge her feet are if she gets up on the spot.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        stand: f64,
+        /// What she is doing about a poke, a pat or her own words, without getting up.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        react: Option<SeatedReaction>,
     },
     /// Hiding at the edge of the screen. `peeking` slides her out to `peek_x` to look at the pointer.
     #[serde(rename_all = "camelCase")]
@@ -235,6 +242,19 @@ const MOODS: [&str; 7] = [
     "shy",
     "surprised",
 ];
+
+/// A reaction while she sits on a window: as `Directive::React`, but she stays seated.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SeatedReaction {
+    pub kind: String,
+    pub start_ms: u64,
+    pub duration_ms: u64,
+}
+
+fn is_zero(value: &f64) -> bool {
+    *value == 0.0
+}
 
 /// A line that may carry mood tags: they go to the dialogue only.
 fn spoken(line: &str, duration_ms: u64) -> Say {
@@ -357,6 +377,9 @@ pub struct Brain {
     gravity: bool,
     /// Where she was before being picked up, in case she is never put down (the Stage closed). Not saved.
     held_from: (f64, f64),
+    /// Where she was before she sat down on a window. Not saved.
+    stood: Option<(f64, f64)>,
+    lost_seat: Option<sitting::LostSeat>,
 }
 
 impl Brain {
@@ -393,6 +416,8 @@ impl Brain {
             life: true,
             gravity: true,
             held_from: (start_x, 0.0),
+            stood: None,
+            lost_seat: None,
         };
         let first = brain.choose_next(0, start_x);
         (brain, vec![first])
@@ -436,6 +461,8 @@ impl Brain {
             life: true,
             gravity: true,
             held_from: (snapshot.floor.min_x, 0.0),
+            stood: None,
+            lost_seat: None,
         })
     }
 
@@ -520,8 +547,7 @@ impl Brain {
             let x = x.clamp(self.floor.min_x, self.floor.max_x);
             Some(self.choose_next(now_ms, x))
         } else if (!life && autonomous)
-            || (!self.has_gravity()
-                && matches!(self.current.doing, Doing::Perched | Doing::Falling))
+            || (!self.has_gravity() && self.current.doing == Doing::Falling)
         {
             Some(self.place(now_ms, x, x, y))
         } else {
@@ -700,6 +726,10 @@ impl Brain {
                     Doing::Behind if self.current.ends_ms != u64::MAX => {
                         events.push(self.step_out(step_to))
                     }
+                    // Her window has been gone, or covered, for a while.
+                    Doing::Perched if self.current.ends_ms != u64::MAX => {
+                        events.push(self.lose_seat(step_to))
+                    }
                     // Being held, perched or hidden for good has no end time (ends_ms is the far future), so
                     // this cannot be reached.
                     Doing::Placed
@@ -743,6 +773,10 @@ impl Brain {
         self.advance_to(now_ms);
         if self.current.doing != Doing::Held {
             self.held_from = (self.position_at(now_ms), self.height());
+            if !self.is_sitting() {
+                self.stood = Some(self.held_from);
+            }
+            self.lost_seat = None;
         }
         self.set_current(Doing::Held, now_ms, u64::MAX, Directive::Held { x })
     }
@@ -784,35 +818,13 @@ impl Brain {
 
     // ----- windows -----
 
-    /// The Stage (or the host) reports where the window edges are now. If she is sitting on one, she goes with it;
-    /// if it has gone, or is now covered where she sits, she falls. Returns the events that follow.
+    /// The Stage (or the host) reports where the window edges are now. If she is sitting on one, she goes with it.
+    /// If it has gone, or is now covered where she sits, she falls, or without gravity gets up. Returns the events that
+    /// follow.
     pub fn set_surfaces(&mut self, now_ms: u64, perches: Vec<Perch>) -> Vec<Event> {
         let mut events = self.advance_to(now_ms);
         self.perches = perches;
-        if let Directive::Perch {
-            window_id,
-            rel_x,
-            y,
-            ..
-        } = self.current.directive
-        {
-            match self.perches.iter().find(|p| p.id == window_id) {
-                Some(p) if p.holds(p.left + rel_x) => {
-                    // She rides along. The Stage already follows the window, so there is nothing to announce;
-                    // just remember where she is for later.
-                    self.current.directive = Directive::Perch {
-                        window_id,
-                        rel_x,
-                        x: p.left + rel_x,
-                        y: p.y,
-                    };
-                }
-                _ => {
-                    let x = self.position_at(now_ms);
-                    events.push(self.fall(now_ms, x, y));
-                }
-            }
-        }
+        events.extend(self.ride(now_ms));
         events
     }
 
@@ -820,8 +832,8 @@ impl Brain {
     /// the host should look at them often. Otherwise it can look rarely.
     pub fn wants_fast_surfaces(&self) -> bool {
         match self.current.doing {
-            Doing::Held | Doing::Behind => true,
-            Doing::Falling | Doing::Perched => self.has_gravity(),
+            Doing::Held | Doing::Behind | Doing::Perched => true,
+            Doing::Falling => self.has_gravity(),
             _ => false,
         }
     }
@@ -888,7 +900,7 @@ impl Brain {
     }
 
     /// Carries out one rung of a reaction: the emotions change, and she either stays and reacts or runs for the
-    /// edge. While she sits on a window only the emotions change (she does not get up).
+    /// edge. While she sits on a window she reacts without getting up.
     fn react(&mut self, now_ms: u64, def: &ReactionDef) -> Option<Event> {
         let event = self.react_inner(now_ms, def)?;
         Some(self.speak(now_ms, &format!("react.{}", def.kind), event))
@@ -932,15 +944,15 @@ impl Brain {
             // Names were checked against the simulation profile when the profile was loaded.
             let _ = self.sim.nudge_emotion(emotion, *delta);
         }
-        if matches!(self.current.doing, Doing::Perched) {
-            return None;
+        let duration_ms = (def.seconds * 1000.0).round().max(1.0) as u64;
+        if let Some(event) = self.react_seated(now_ms, &def.kind, duration_ms) {
+            return Some(event);
         }
         // Running off is her own idea, which she no longer has without the life simulation.
         if def.flee && self.life {
             return Some(self.flee(now_ms));
         }
         let x = self.position_at(now_ms);
-        let duration_ms = (def.seconds * 1000.0).round().max(1.0) as u64;
         let directive = Directive::React {
             y: self.height(),
             x,
@@ -1120,10 +1132,10 @@ impl Brain {
             };
             Some(self.set_current(Doing::Reacting, now_ms, now_ms + duration_ms, directive))
         } else {
-            None
+            self.react_seated(now_ms, "talk", duration_ms)
         }
         .unwrap_or_else(|| Event {
-            // She is busy being held, hiding or sitting on a window: she answers where she is.
+            // She is busy being held or hiding: she answers where she is.
             at_ms: now_ms,
             activity: self.activity_id().to_string(),
             directive: self.current.directive.clone(),
@@ -1162,6 +1174,8 @@ impl Brain {
                 duration_ms,
             };
             self.set_current(Doing::Reacting, now_ms, now_ms + duration_ms, directive)
+        } else if let Some(event) = self.react_seated(now_ms, "alert", duration_ms) {
+            event
         } else {
             Event {
                 at_ms: now_ms,
@@ -1436,13 +1450,8 @@ impl Brain {
                 .find(|p| (p.y - y).abs() <= 1.0 && p.holds(x));
             return match seat {
                 Some(p) => {
-                    let directive = Directive::Perch {
-                        window_id: p.id,
-                        rel_x: x - p.left,
-                        x,
-                        y: p.y,
-                    };
-                    self.set_current(Doing::Perched, now_ms, u64::MAX, directive)
+                    let p = p.clone();
+                    self.sit(now_ms, &p, x, 0.0, None)
                 }
                 // The window moved or went away while she fell: carry on falling from here.
                 None => self.fall(now_ms, x, y),

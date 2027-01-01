@@ -604,7 +604,13 @@ mod surface_tests {
 
     #[test]
     fn a_lone_window_gives_its_whole_top_edge_as_height_above_the_floor() {
-        let p = perches(&[win(1, 300.0, 400.0, 900.0, 800.0)], 1600.0, 900.0, 48.0);
+        let p = perches(
+            &[win(1, 300.0, 400.0, 900.0, 800.0)],
+            1600.0,
+            900.0,
+            48.0,
+            230.0,
+        );
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].y, 852.0 - 400.0);
         assert_eq!(p[0].visible, vec![[300.0, 900.0]]);
@@ -615,7 +621,7 @@ mod surface_tests {
     fn a_window_in_front_cuts_the_edge_in_two() {
         let back = win(1, 100.0, 400.0, 1000.0, 800.0);
         let front = win(2, 400.0, 300.0, 600.0, 700.0); // covers y = 400 between x = 400 and 600
-        let p = perches(&[front, back], 1600.0, 900.0, 48.0);
+        let p = perches(&[front, back], 1600.0, 900.0, 48.0, 230.0);
         let back_perch = p.iter().find(|p| p.id == 1).unwrap();
         assert_eq!(back_perch.visible, vec![[100.0, 400.0], [600.0, 1000.0]]);
     }
@@ -625,7 +631,7 @@ mod surface_tests {
         let back = win(1, 100.0, 400.0, 1000.0, 800.0);
         let below = win(2, 400.0, 450.0, 600.0, 700.0); // starts under the edge
         let above = win(3, 400.0, 100.0, 600.0, 350.0); // ends above the edge
-        let p = perches(&[below, above, back], 1600.0, 900.0, 48.0);
+        let p = perches(&[below, above, back], 1600.0, 900.0, 48.0, 230.0);
         assert_eq!(
             p.iter().find(|p| p.id == 1).unwrap().visible,
             vec![[100.0, 1000.0]]
@@ -636,7 +642,7 @@ mod surface_tests {
     fn a_window_behind_does_not_cut_one_in_front() {
         let front = win(1, 100.0, 400.0, 1000.0, 800.0);
         let back = win(2, 0.0, 300.0, 1600.0, 850.0);
-        let p = perches(&[front, back], 1600.0, 900.0, 48.0);
+        let p = perches(&[front, back], 1600.0, 900.0, 48.0, 230.0);
         assert_eq!(
             p.iter().find(|p| p.id == 1).unwrap().visible,
             vec![[100.0, 1000.0]]
@@ -648,39 +654,66 @@ mod surface_tests {
         let covered = win(1, 100.0, 400.0, 500.0, 800.0);
         let cover = win(2, 0.0, 300.0, 700.0, 900.0);
         assert!(
-            perches(&[cover, covered], 1600.0, 900.0, 48.0)
+            perches(&[cover, covered], 1600.0, 900.0, 48.0, 230.0)
                 .iter()
                 .all(|p| p.id != 1)
         );
         assert!(
-            perches(&[win(3, 0.0, 400.0, 100.0, 800.0)], 1600.0, 900.0, 48.0).is_empty(),
+            perches(
+                &[win(3, 0.0, 400.0, 100.0, 800.0)],
+                1600.0,
+                900.0,
+                48.0,
+                230.0
+            )
+            .is_empty(),
             "too narrow"
         );
         let mut no_bar = win(4, 0.0, 400.0, 800.0, 800.0);
         no_bar.has_title_bar = false;
-        assert!(perches(&[no_bar], 1600.0, 900.0, 48.0).is_empty());
+        assert!(perches(&[no_bar], 1600.0, 900.0, 48.0, 230.0).is_empty());
         // A title-less window still hides what is behind it.
         let behind = win(5, 100.0, 400.0, 700.0, 800.0);
         let mut hider = win(6, 0.0, 350.0, 1600.0, 900.0);
         hider.has_title_bar = false;
-        assert!(perches(&[hider, behind], 1600.0, 900.0, 48.0).is_empty());
+        assert!(perches(&[hider, behind], 1600.0, 900.0, 48.0, 230.0).is_empty());
     }
 
     #[test]
     fn edges_too_high_or_too_low_are_skipped() {
         assert!(
-            perches(&[win(1, 0.0, 100.0, 800.0, 800.0)], 1600.0, 900.0, 48.0).is_empty(),
+            perches(
+                &[win(1, 0.0, 100.0, 800.0, 800.0)],
+                1600.0,
+                900.0,
+                48.0,
+                230.0
+            )
+            .is_empty(),
             "no room for her head"
         );
         assert!(
-            perches(&[win(2, 0.0, 830.0, 800.0, 890.0)], 1600.0, 900.0, 48.0).is_empty(),
+            perches(
+                &[win(2, 0.0, 830.0, 800.0, 890.0)],
+                1600.0,
+                900.0,
+                48.0,
+                230.0
+            )
+            .is_empty(),
             "hardly above the floor"
         );
     }
 
     #[test]
     fn the_edge_is_clipped_to_the_screen() {
-        let p = perches(&[win(1, -200.0, 400.0, 600.0, 800.0)], 1600.0, 900.0, 48.0);
+        let p = perches(
+            &[win(1, -200.0, 400.0, 600.0, 800.0)],
+            1600.0,
+            900.0,
+            48.0,
+            230.0,
+        );
         assert_eq!(p[0].visible, vec![[0.0, 600.0]]);
         assert_eq!(
             p[0].left, -200.0,
@@ -690,7 +723,13 @@ mod surface_tests {
 
     #[test]
     fn she_needs_room_either_side_of_her_seat() {
-        let p = &perches(&[win(1, 300.0, 400.0, 900.0, 800.0)], 1600.0, 900.0, 48.0)[0];
+        let p = &perches(
+            &[win(1, 300.0, 400.0, 900.0, 800.0)],
+            1600.0,
+            900.0,
+            48.0,
+            230.0,
+        )[0];
         assert!(p.holds(600.0));
         assert!(!p.holds(310.0));
         assert!(!p.holds(895.0));
@@ -707,6 +746,7 @@ mod surface_tests {
             1600.0,
             900.0,
             48.0,
+            230.0,
         );
         // From high above x = 600 she meets the window whose edge is higher (y = 552).
         assert_eq!(landing(&list, 600.0, 700.0).unwrap().id, 1);
@@ -761,7 +801,7 @@ mod perch_tests {
     }
 
     fn perches(windows: &[WindowRect]) -> Vec<Perch> {
-        compute(windows, 1600.0, 900.0, 48.0)
+        compute(windows, 1600.0, 900.0, 48.0, 230.0)
     }
 
     /// She is held at `x` and dropped from `y` with a window edge below her.
@@ -792,7 +832,9 @@ mod perch_tests {
                 window_id: 7,
                 rel_x: 300.0,
                 x: 600.0,
-                y: 450.0
+                y: 450.0,
+                stand: 0.0,
+                react: None,
             }
         );
         assert!(brain.wants_fast_surfaces());
@@ -805,7 +847,11 @@ mod perch_tests {
         brain.advance_to(BODY + 5_000);
         assert_eq!(brain.activity_id(), "perched");
         let before = brain.sim_state().emotions["happiness"];
-        assert!(brain.pat(BODY + 6_000).is_none(), "no movement");
+        let patted = brain.pat(BODY + 6_000).unwrap();
+        let Directive::Perch { react, .. } = patted.directive else {
+            panic!("she got up");
+        };
+        assert_eq!(react.unwrap().kind, "happy");
         assert_eq!(brain.activity_id(), "perched");
         assert!(brain.sim_state().emotions["happiness"] > before);
     }
@@ -947,6 +993,8 @@ mod perch_tests {
             rel_x: 300.0,
             x: 600.0,
             y: 450.0,
+            stand: 0.0,
+            react: None,
         };
         assert_eq!(
             serde_json::to_string(&d).unwrap(),
@@ -2510,5 +2558,207 @@ mod behind_tests {
             serde_json::to_string(&e.directive).unwrap(),
             r#"{"type":"behind","windowId":1,"side":"left","x":500.0,"y":100.0,"belowTop":552.0,"head":280.0,"seek":false}"#
         );
+    }
+}
+
+// ----- sitting on a window without gravity -----
+
+mod sitting_tests {
+    use super::*;
+    use crate::surfaces::{WindowRect, perches as compute};
+
+    const SEAT: f64 = 160.0;
+
+    /// A 1600 x 900 Stage whose floor line is at 852: the top edge is 450 above it.
+    fn win(id: u64, left: f64, right: f64) -> WindowRect {
+        WindowRect {
+            id,
+            left,
+            top: 402.0,
+            right,
+            bottom: 800.0,
+            has_title_bar: true,
+        }
+    }
+
+    fn windows(windows: &[WindowRect]) -> Vec<Perch> {
+        compute(windows, 1600.0, 900.0, 48.0, 165.0)
+    }
+
+    const COVER: WindowRect = WindowRect {
+        id: 9,
+        left: 0.0,
+        top: 0.0,
+        right: 1600.0,
+        bottom: 860.0,
+        has_title_bar: true,
+    };
+
+    fn brain() -> Brain {
+        let (sim, acts) = profiles();
+        let (mut brain, _) = Brain::new(sim, acts, 5, Floor::new(170.0, 1430.0));
+        brain.set_mode(10, false, false);
+        brain.set_surfaces(20, windows(&[win(7, 300.0, 900.0)]));
+        brain
+    }
+
+    /// Put at 1200, 100, then picked up and let go on the window.
+    fn seated() -> Brain {
+        let mut brain = brain();
+        brain.grab(30, 200.0);
+        brain.drop_at(40, 1200.0, 100.0);
+        brain.grab(50, 1200.0);
+        let event = brain.sit_on(60, 7, 600.0, SEAT).unwrap();
+        assert_eq!(event.activity, "perched");
+        brain
+    }
+
+    #[test]
+    fn let_go_on_an_edge_she_sits_and_rides_without_gravity() {
+        let mut brain = seated();
+        assert!(brain.wants_fast_surfaces());
+        let events = brain.set_surfaces(100, windows(&[win(7, 500.0, 1100.0)]));
+        assert!(events.is_empty());
+        assert_eq!(brain.spot(), (800.0, 450.0));
+        assert!(brain.sit_on(110, 7, 200.0, SEAT).is_none(), "beside it");
+        assert!(
+            brain.sit_on(110, 8, 800.0, SEAT).is_none(),
+            "no such window"
+        );
+    }
+
+    #[test]
+    fn a_window_over_her_seat_makes_her_get_up_and_she_sits_down_again_after() {
+        let mut brain = seated();
+        let under = win(7, 300.0, 900.0);
+        assert!(
+            brain
+                .set_surfaces(1_000, windows(&[COVER, under]))
+                .is_empty()
+        );
+        assert!(
+            brain.advance_to(1_500).is_empty(),
+            "it may be gone again in a moment"
+        );
+        let events = brain.advance_to(2_000);
+        assert_eq!(events.len(), 1);
+        // Her hips stay where they were.
+        assert!(
+            matches!(events[0].directive, Directive::Float { x, y, .. } if x == 600.0 && y == 290.0)
+        );
+        // The window has moved meanwhile.
+        let events = brain.set_surfaces(9_000, windows(&[win(7, 340.0, 940.0)]));
+        assert_eq!(events[0].activity, "perched");
+        assert_eq!(brain.spot(), (640.0, 450.0));
+    }
+
+    #[test]
+    fn a_window_that_passes_over_does_not_disturb_her() {
+        let mut brain = seated();
+        brain.set_surfaces(1_000, vec![]);
+        assert!(
+            brain
+                .set_surfaces(1_300, windows(&[win(7, 300.0, 900.0)]))
+                .is_empty()
+        );
+        assert!(brain.advance_to(60_000).is_empty());
+        assert!(brain.is_sitting());
+    }
+
+    #[test]
+    fn moved_elsewhere_she_does_not_go_back_to_a_lost_seat() {
+        let mut brain = seated();
+        brain.set_surfaces(1_000, vec![]);
+        brain.advance_to(2_000);
+        brain.grab(3_000, 600.0);
+        brain.drop_at(3_100, 600.0, 290.0);
+        assert!(
+            brain
+                .set_surfaces(4_000, windows(&[win(7, 300.0, 900.0)]))
+                .is_empty()
+        );
+        assert!(!brain.is_sitting());
+    }
+
+    #[test]
+    fn she_keeps_talking_when_she_sits_down_again() {
+        let mut brain = seated();
+        brain.set_surfaces(1_000, vec![]);
+        brain.advance_to(2_000);
+        brain.announce(2_500, "Tea is ready.");
+        let events = brain.set_surfaces(3_000, windows(&[win(7, 300.0, 900.0)]));
+        let Directive::Perch { react, .. } = &events[0].directive else {
+            panic!("{events:?}");
+        };
+        assert_eq!(react.as_ref().unwrap().start_ms, 2_500);
+    }
+
+    #[test]
+    fn she_moves_over_when_the_window_gets_narrower() {
+        let mut brain = seated();
+        let events = brain.set_surfaces(1_000, windows(&[win(7, 300.0, 560.0)]));
+        assert_eq!(events.len(), 1);
+        assert_eq!(brain.spot().0, 530.0);
+        brain.set_surfaces(2_000, windows(&[win(7, 300.0, 400.0)]));
+        brain.advance_to(3_000);
+        assert!(!brain.is_sitting(), "too narrow to sit on");
+    }
+
+    #[test]
+    fn poked_patted_and_talked_to_she_stays_seated() {
+        let mut brain = seated();
+        for event in [
+            brain.poke(100).unwrap(),
+            brain.pat(200).unwrap(),
+            brain.announce(300, "Hi!"),
+        ] {
+            let Directive::Perch { react: Some(_), .. } = event.directive else {
+                panic!("{event:?}");
+            };
+        }
+        // Long after, the next window change still finds her there.
+        assert!(
+            brain
+                .set_surfaces(60_000, windows(&[win(7, 310.0, 910.0)]))
+                .is_empty()
+        );
+        assert!(brain.is_sitting());
+    }
+
+    #[test]
+    fn asked_to_she_sits_on_the_front_window_off_its_buttons_and_gets_down_again() {
+        let mut brain = brain();
+        brain.grab(30, 200.0);
+        brain.drop_at(40, 1200.0, 100.0);
+        assert!(brain.can_sit());
+        assert!(brain.get_down(50).is_none());
+        brain.sit_down(60, SEAT).unwrap();
+        assert_eq!(brain.spot(), (730.0, 450.0));
+        assert!(brain.sit_down(70, SEAT).is_none(), "she sits already");
+        brain.get_down(80).unwrap();
+        assert_eq!(brain.spot(), (1200.0, 100.0));
+        brain.set_surfaces(90, vec![]);
+        assert!(!brain.can_sit());
+        assert!(brain.sit_down(100, SEAT).is_none());
+    }
+
+    #[test]
+    fn taken_off_the_window_by_hand_she_still_knows_where_she_stood() {
+        let mut brain = seated();
+        brain.grab(100, 600.0);
+        brain.sit_on(200, 7, 700.0, SEAT).unwrap();
+        brain.get_down(300).unwrap();
+        assert_eq!(brain.spot(), (1200.0, 100.0));
+    }
+
+    #[test]
+    fn turning_gravity_off_leaves_her_seated() {
+        let mut brain = brain();
+        brain.set_mode(30, false, true);
+        brain.grab(40, 600.0);
+        brain.drop_at(50, 600.0, 450.0);
+        assert!(brain.is_sitting());
+        brain.set_mode(60, false, false);
+        assert!(brain.is_sitting());
     }
 }

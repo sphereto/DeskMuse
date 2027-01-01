@@ -3,7 +3,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMHumanBoneName, VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
 import type { BodySegment, Character, CharacterInput } from "./character";
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, type VRMAnimation } from "@pixiv/three-vrm-animation";
-import { knocksIn, LOOPING, type ClipLayer, type ClipSlot, type Knocks } from "./clips";
+import { knocksIn, LOOPING, type ClipSlot, type Knocks } from "./clips";
 import { TARGET_HEIGHT_M } from "./character";
 import type { DanceLimbs } from "./dance";
 import { EXPRESSIONS } from "./reactions";
@@ -229,7 +229,17 @@ export class VrmCharacter implements Character {
   }
 
   /** Blends the clips over the pose just made. Bones a clip does not mention are left as they are. */
-  private applyClips(layers: ClipLayer[], gaze: { yaw: number; pitch: number }): void {
+  private applyClips({ clips: layers, gaze, idle, emote, slump }: CharacterInput): void {
+    // Sitting on a window is one clip that goes on and on. What she does meanwhile is added to it.
+    const chest = !!this.vrm.humanoid.getNormalizedBoneNode("chest");
+    const extra: Partial<Record<VRMHumanBoneName, [number, number, number]>> = {
+      head: [(emote.headPitch + idle.headPitch) * 0.7 + SLUMP_HEAD * slump, (emote.headYaw + idle.headYaw) * 0.7, idle.headRoll * 0.7],
+      neck: [(emote.headPitch + idle.headPitch) * 0.3, (emote.headYaw + idle.headYaw) * 0.3, idle.headRoll * 0.4],
+      spine: [SLUMP_SPINE * slump + (chest ? 0 : idle.chestPitch), 0, idle.spineRoll],
+      chest: [idle.chestPitch, 0, 0],
+      leftUpperArm: [0, 0, idle.armRaise],
+      rightUpperArm: [0, 0, -idle.armRaise],
+    };
     const turn = new THREE.Quaternion();
     const look = new THREE.Quaternion();
     const spot = new THREE.Vector3();
@@ -242,6 +252,13 @@ export class VrmCharacter implements Character {
         // She keeps watching the pointer: her share of the turn is added to what the clip does with her head.
         const share = name === "head" ? 0.35 : name === "neck" ? 0.15 : 0;
         if (share) turn.multiply(look.setFromEuler(new THREE.Euler(this.mirror * gaze.pitch * share, gaze.yaw * share, 0)));
+        const more = layer.slot === "sit.edge" ? extra[name as VRMHumanBoneName] : undefined;
+        if (more) {
+          look.setFromEuler(new THREE.Euler(this.mirror * more[0], more[1], this.mirror * more[2]));
+          // An arm goes up sideways from her body, whichever way the clip has turned it.
+          if (name.endsWith("Arm")) turn.premultiply(look);
+          else turn.multiply(look);
+        }
         node.quaternion.slerp(turn, layer.weight);
       }
       // Sitting and dangling are placed by the Stage, so a clip's hip height would move her twice.
@@ -293,7 +310,7 @@ export class VrmCharacter implements Character {
     if (leftArm) leftArm.rotation.z = -ARM_DROP + idle.armRaise;
     if (rightArm) rightArm.rotation.z = ARM_DROP - idle.armRaise - emote.wave * (ARM_DROP + WAVE_LIFT);
 
-    this.applyWalk(input.walk.blend, input.walk.phase, input.sit, input.floorSit, input.time);
+    this.applyWalk(input.walk.blend, input.walk.phase, input.sit, input.floorSit, input.time, idle.kick);
 
     // A wave: the right arm is up (above), and the forearm swings from the elbow.
     const forearm = humanoid.getNormalizedBoneNode("rightLowerArm");
@@ -346,7 +363,7 @@ export class VrmCharacter implements Character {
     if (this.mirror === -1) this.mirrorPose();
     // Every bone is set from the code pose first, so a clip that ends or fades leaves nothing behind.
     this.resetUnposed();
-    this.applyClips(input.clips, input.gaze);
+    this.applyClips(input);
 
     this.lookAtTarget.position.copy(input.lookTarget);
     this.root.worldToLocal(this.lookAtTarget.position);
@@ -449,7 +466,7 @@ export class VrmCharacter implements Character {
    *
    * Rotation sign: on a bone that hangs down, a negative rotation about x swings it forward (toward the viewer).
    */
-  private applyWalk(blend: number, phase: number, sit: number, floorSit: number, time: number): void {
+  private applyWalk(blend: number, phase: number, sit: number, floorSit: number, time: number, more: number): void {
     const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
     const sides = [
       { thigh: bone("leftUpperLeg"), knee: bone("leftLowerLeg"), upperArm: bone("leftUpperArm"), offset: 0 },
@@ -459,7 +476,7 @@ export class VrmCharacter implements Character {
       const angle = phase + side.offset;
       const swing = Math.sin(angle);
       const standing = Math.max(0, 1 - sit - floorSit);
-      const kick = Math.sin(time * 1.8 + side.offset) * SIT_KICK;
+      const kick = Math.sin(time * 1.8 + side.offset) * SIT_KICK * (1 + more);
       if (side.thigh) side.thigh.rotation.x = -swing * LEG_SWING * blend * standing - SIT_THIGH * sit - FLOOR_THIGH * floorSit;
       // The knee bends while the leg swings forward (the foot is lifted), and stays straight otherwise.
       if (side.knee) {

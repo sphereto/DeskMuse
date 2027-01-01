@@ -616,6 +616,7 @@ struct RendererOptions {
     debug: bool,
     quality: String,
     size: f64,
+    log_load: bool,
 }
 
 /// Start-up options for the renderer, taken from `COMPANION_DEBUG=1` and `COMPANION_QUALITY=low|medium|high`.
@@ -626,6 +627,7 @@ fn renderer_options(app: AppHandle) -> RendererOptions {
         floor_margin_px: FLOOR_MARGIN_PX,
         debug: std::env::var_os("COMPANION_DEBUG").is_some(),
         quality: graphics_now(&app),
+        log_load: logging(),
     }
 }
 
@@ -848,7 +850,7 @@ fn run_cursor_loop(window: WebviewWindow, shared: SharedState, alive: Arc<Atomic
                 let _ = window.emit("graphics", &wanted);
                 graphics = wanted;
             }
-            let hide = should_hide(platform_win::foreground_state());
+            let hide = should_hide(platform_win::foreground_state()) || selftest::covered();
             if hide != hidden {
                 hidden = hide;
                 window.state::<Fullscreen>().0.store(hide, Ordering::SeqCst);

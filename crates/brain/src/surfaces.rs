@@ -38,9 +38,15 @@ pub struct Perch {
 impl Perch {
     /// Can she sit at `x`? She needs the spot itself to be uncovered, with a little room either side.
     pub fn holds(&self, x: f64) -> bool {
+        self.seats().any(|[low, high]| x >= low && x <= high)
+    }
+
+    /// The stretches she can sit on, as `[from_x, to_x]`.
+    pub(crate) fn seats(&self) -> impl Iterator<Item = [f64; 2]> + '_ {
         self.visible
             .iter()
-            .any(|[a, b]| x >= *a + SEAT_MARGIN_PX && x <= *b - SEAT_MARGIN_PX)
+            .map(|[a, b]| [a + SEAT_MARGIN_PX, b - SEAT_MARGIN_PX])
+            .filter(|[low, high]| low <= high)
     }
 }
 
@@ -52,16 +58,15 @@ const MIN_WIDTH_PX: f64 = 160.0;
 const MIN_VISIBLE_PX: f64 = 100.0;
 /// A window edge lower than this above the floor is not worth a separate perch.
 const MIN_HEIGHT_ABOVE_FLOOR_PX: f64 = 40.0;
-/// Her head must fit on screen when she sits: edges closer than this to the top of the screen are skipped.
-const MIN_HEADROOM_PX: f64 = 230.0;
-
 /// Works out the perches for a Stage of `stage_width` by `stage_height` whose floor line is `floor_margin` above
-/// the bottom. `windows` runs from the front-most window to the back-most.
+/// the bottom. `windows` runs from the front-most window to the back-most. Her head must fit on screen when she sits:
+/// edges closer than `headroom` to the top of the screen are skipped.
 pub fn perches(
     windows: &[WindowRect],
     stage_width: f64,
     stage_height: f64,
     floor_margin: f64,
+    headroom: f64,
 ) -> Vec<Perch> {
     let floor_line = stage_height - floor_margin;
     let mut result = Vec::new();
@@ -70,7 +75,7 @@ pub fn perches(
             continue;
         }
         let height_above_floor = floor_line - window.top;
-        if height_above_floor < MIN_HEIGHT_ABOVE_FLOOR_PX || window.top < MIN_HEADROOM_PX {
+        if height_above_floor < MIN_HEIGHT_ABOVE_FLOOR_PX || window.top < headroom {
             continue;
         }
         // Start with the whole edge (inside the screen), then cut out what windows in front cover.

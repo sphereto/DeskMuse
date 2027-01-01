@@ -27,6 +27,11 @@ export class Around {
     return this.now.doing === "work";
   }
 
+  /** A video is in front: she watches it too. */
+  get watching(): boolean {
+    return this.now.doing === "video";
+  }
+
   get sleepy(): boolean {
     return this.now.late;
   }

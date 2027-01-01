@@ -28,6 +28,7 @@ async function main(): Promise<void> {
       floorMarginPx: options.floorMarginPx,
       size: options.size,
       idlePreview: options.idlePreview,
+      logLoad: options.logLoad,
     });
   } catch (error) {
     host.log(`could not start WebGL: ${String(error)}`);

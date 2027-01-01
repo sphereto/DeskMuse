@@ -24,6 +24,7 @@ export interface RendererOptions {
   size: number;
   /** `?idle=stretch` in a browser tab holds that gesture. */
   idlePreview?: string | null;
+  logLoad?: boolean;
 }
 
 export interface ClipFile {
@@ -257,9 +258,8 @@ const demoHideouts: Hideout[] = (["left", "right"] as const).map((side) => {
   };
 });
 
-/** Something to hide behind, under the page's own drawing. */
-function demoWindow(): void {
-  const { left, top, right, bottom } = demoBox;
+/** Something to hide behind or sit on, under the page's own drawing. */
+function demoWindow({ left, top, right, bottom }: typeof demoBox): void {
   const box = document.createElement("div");
   box.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px;background:#e8ecf4;z-index:-1`;
   document.body.append(box);
@@ -401,7 +401,11 @@ function createBrowserHost(): Host {
     bodyEvent() {},
     async getSurfaces() {
       const demo = params.get("demo") ?? "";
-      if (demo.startsWith("behind") || demo.startsWith("seek")) demoWindow();
+      if (demo.startsWith("behind") || demo.startsWith("seek")) demoWindow(demoBox);
+      if (demo === "perch") {
+        const top = window.innerHeight - 48 - demoPerch.y;
+        demoWindow({ left: demoPerch.left, top, right: demoPerch.right, bottom: top + 260 });
+      }
       return { perches: demo === "perch" ? [demoPerch] : [], hideouts: demoHideouts };
     },
     onSurfaces() {},

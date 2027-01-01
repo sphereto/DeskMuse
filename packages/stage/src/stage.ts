@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { Around } from "./around";
-import { DueCard, MuteSign } from "./cards";
+import { DueCard, MuteSign, Notes } from "./cards";
 import { closeUp, Loom, vanishScale, type KnockClip, type LoomFrame } from "./loom";
 import { TARGET_HEIGHT_M, type Character } from "./character";
 import { capsulesFromSegments, shapesChanged, type Shape } from "./hitmap";
@@ -8,12 +8,14 @@ import type { Host, Places } from "./host";
 import { BlinkScheduler, Smoothed, breathing, gazeToward } from "./motion";
 import { FOLD_S, hideoutAt, Hop, outward, Peeker, Snap, type Hideout } from "./peek";
 import { Occluder } from "./occluder";
+import { seatAt } from "./seat";
+import { LoadMeter } from "./load";
 import { BodyClock, edgeInsets, floorFor, walkPhase, type Floor, type Perch, type Pose } from "./locomotion";
 import { PatDetector } from "./pat";
 import { DoubleClick } from "./click";
 import { Squeeze } from "./squeeze";
 import { CLIP_SLOTS, ClipBlender, FADE_S, ON_FLOOR, ReactionTail, wantedClip, type ClipSlot, type Knocks, type Wanted } from "./clips";
-import { IdleDirector, IDLE_SECONDS, gesturePose, type IdleSlot } from "./idle";
+import { IdleDirector, IDLE_SECONDS, MOVE_SECONDS, WATCHING, gesturePose, type IdlePose, type IdleSlot, type Move } from "./idle";
 import { Dancer, seated, withDance } from "./dance";
 import { DialogueSystem, createBlip } from "@companion/dialogue";
 import { MoodFace, NEUTRAL, emoteFor } from "./reactions";
@@ -53,6 +55,8 @@ const NEAR_PX = 450;
 const PAT_RADIUS_PX = 60;
 /** Coming out from behind a window, she is still covered by it for this long (seconds). */
 const LEAVE_S = 0.45;
+/** How far she slumps when she nods off on a window or behind one (1: as on the floor). */
+const NOD = { seat: 0.75, behind: 0.5 };
 /** Further than this she does not slide there but folds up and appears there. */
 const HOP_PX = 260;
 /** How often the hit-map may be republished (milliseconds). */
@@ -82,6 +86,8 @@ export interface StageOptions {
   size?: number;
   /** Holds one idle gesture half way, so it can be looked at (a browser tab only). */
   idlePreview?: string | null;
+  /** Say every few seconds how much she draws. */
+  logLoad?: boolean;
 }
 
 export class Stage {
@@ -117,7 +123,18 @@ export class Stage {
   private surfaces: Perch[] = [];
   private hideouts: Hideout[] = [];
   private readonly occluder = new Occluder(this.scene);
-  private readonly snap = new Snap();
+  private readonly snap = new Snap<Hideout>((at) => `${at.id}${at.side}`);
+  private readonly seatSnap = new Snap<Perch>((at) => `${at.id}`);
+  /** Held over a window's top edge: let go here and she sits on it. */
+  private seat: Perch | null = null;
+  /** Sitting: on which window, how far from its left edge. */
+  private seated: { windowId: number; relX: number } | null = null;
+  private sat = false;
+  /** She was drawn sitting. Later than `sat` while she folds up where she was. */
+  private wasSeated = false;
+  /** What is left of a change in height that she makes up for smoothly. */
+  private readonly rise = new Smoothed();
+  private lastBase: number | null = null;
   private readonly peeker = new Peeker();
   private readonly hop = new Hop<Placement>();
   /** Held at the side of a window: let go here and she stays behind it. */
@@ -138,6 +155,9 @@ export class Stage {
   /** Sitting on the floor to rest, and the extra fold-forward of sleeping (both eased 0..1). */
   private readonly floorSit = new Smoothed();
   private readonly slump = new Smoothed();
+  private readonly bow = new Smoothed();
+  private readonly watch = new Smoothed();
+  private readonly notes = new Notes();
   private readonly pats = new PatDetector();
   private readonly clicks = new DoubleClick();
   private readonly idle = new IdleDirector();
@@ -169,6 +189,8 @@ export class Stage {
   private width = 1;
   private height = 1;
   private cursor: { x: number; y: number } | null = null;
+  /** Since the last frame. */
+  private cursorMoved = false;
   private visible = true;
   private tier: Tier = "ACTIVE";
   private lastFrameMs = performance.now();
@@ -177,6 +199,8 @@ export class Stage {
   private lastShapes: Shape[] | null = null;
   private shapes: Shape[] = [];
   private firstFrameDone = false;
+  private readonly load = new LoadMeter();
+  private lastError = "";
   private frames = 0;
   private fpsWindowStart = performance.now();
   private measuredFps = 0;
@@ -211,7 +235,10 @@ export class Stage {
       this.markWindowSized = resolve;
       window.setTimeout(resolve, 3000);
     });
-    options.host.onCursor((p) => (this.cursor = p));
+    options.host.onCursor((p) => {
+      this.cursor = p;
+      this.cursorMoved = true;
+    });
     this.setScale(options.size ?? 1);
     this.blip.unlock();
     this.dialogue = new DialogueSystem(this.scene, {
@@ -506,6 +533,7 @@ export class Stage {
 
   /** Where she is while the user holds her (or has just let go and the engine has not answered yet). */
   private heldPlacement(): Placement {
+    if (this.seat) return { x: this.heldAt.x, y: this.seat.y, walking: false, direction: 0, held: false, perched: true };
     return { x: this.heldAt.x, y: this.heldAt.y, walking: false, direction: 0, held: true, perched: false };
   }
 
@@ -595,6 +623,8 @@ export class Stage {
       drag.active = true;
       this.clicks.reset();
       const x = (this.character?.root.position.x ?? 0) * this.pxPerMeter;
+      const on = this.seated && this.surfaces.find((p) => p.id === this.seated?.windowId);
+      if (on) this.seatSnap.hold(on);
       this.options.host.bodyEvent({ type: "grab", x });
     }
     const feetX = e.clientX - drag.offsetX;
@@ -620,7 +650,7 @@ export class Stage {
       const behind = at ? { windowId: at.id, side: at.side, head: this.headPx } : undefined;
       // For the moment until the engine answers, and as where she comes from.
       this.last = this.heldPlacement();
-      this.options.host.bodyEvent({ type: "drop", x: this.heldAt.x, y: this.heldAt.y, behind });
+      this.options.host.bodyEvent({ type: "drop", x: this.heldAt.x, y: this.heldAt.y, behind, on: this.seat?.id });
     }
     else if (this.clicks.click(e.timeStamp, e.clientX, e.clientY)) this.options.host.openChat();
     else this.options.host.bodyEvent({ type: "poke" });
@@ -659,9 +689,21 @@ export class Stage {
     // frame must not wait for one: it is drawn straight from the timer, then the window is shown. After that,
     // animation frames keep drawing in step with the display.
     this.timer = window.setTimeout(() => {
-      if (this.firstFrameDone) window.requestAnimationFrame(() => this.frame());
-      else this.frame();
+      if (this.firstFrameDone) window.requestAnimationFrame(() => this.tryFrame());
+      else this.tryFrame();
     }, delayMs);
+  }
+
+  /** One frame that goes wrong must not be her last. */
+  private tryFrame(): void {
+    try {
+      this.frame();
+    } catch (e) {
+      const what = e instanceof Error ? `${e.message} ${e.stack ?? ""}` : String(e);
+      if (what !== this.lastError) this.options.host.log(`error: ${what}`);
+      this.lastError = what;
+      this.schedule(1000);
+    }
   }
 
   /** Screen position (CSS px, y down) of a world point. */
@@ -690,17 +732,27 @@ export class Stage {
     const held = !!this.drag?.active;
     const over = held ? hideoutAt(this.hideouts, this.heldAt.x, this.heldAt.y + this.headPx, this.size) : null;
     // Let go, she stays as she was until the engine has answered.
-    if (held || pose?.mode !== "held") this.snapped = this.snap.update(dt, over);
+    if (held || pose?.mode !== "held") {
+      this.snapped = this.snap.update(dt, over);
+      const seat = held && !over ? seatAt(this.surfaces, this.heldAt.x, this.heldAt.y, character.seatOffsetM * this.pxPerMeter, this.size) : null;
+      this.seat = this.seatSnap.update(dt, seat);
+    }
     let usual = held ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
     const behind = !held && pose?.mode === "behind";
     // Back to her place from a window on the other side of the screen.
-    if (this.wasBehind && !behind && !held && usual && this.last) {
+    // Likewise to a window she sits down on, and off it again. On it, she may have to move over.
+    const sits = usual?.perched ?? false;
+    const on = !held && pose?.mode === "perched" ? pose.perch : null;
+    const scoots = !!on && this.seated?.windowId === on.windowId && this.seated.relX !== on.relX;
+    if ((this.wasBehind || sits !== this.sat || scoots) && !behind && !held && usual && this.last) {
       const slip = this.last.x - usual.x;
-      if (Math.abs(slip) > HOP_PX) {
+      if (Math.hypot(slip, this.last.y - usual.y) > HOP_PX) {
         this.hop.start(this.last, true);
-        this.leaving = FOLD_S;
+        if (this.wasBehind) this.leaving = FOLD_S;
       } else this.slip.value = slip;
     }
+    this.seated = on;
+    this.sat = sits;
     const slip = this.slip.step(0, dt, 9);
     if (usual && !held && !behind) usual = { ...usual, x: usual.x + slip };
     if (held || behind) this.slip.value = 0;
@@ -710,7 +762,7 @@ export class Stage {
     const hopping = hop.active && !hop.place;
     if (hop.place) usual = hop.place;
     else if (usual && !held) {
-      if (this.last && Math.abs(usual.x - this.last.x) > HOP_PX && this.hopped) this.jumped = true;
+      if (this.last && this.hopped && Math.hypot(usual.x - this.last.x, usual.y - this.last.y) > HOP_PX) this.jumped = true;
       this.last = usual;
     }
     this.hopped = !!hop.place;
@@ -721,13 +773,18 @@ export class Stage {
     let direction = 0;
     let dangling = false;
     // Sitting is eased in and out, so she settles onto the edge rather than snapping down to it.
+    if (this.jumped) this.sit.value = placed?.perched ? 1 : 0;
     const sit = this.sit.step(placed?.perched ? 1 : 0, dt, 10);
     // Resting on the floor (sitting or asleep) and reactions come from the engine's pose, but not while the user
     // holds her: then she just dangles.
-    const posture = this.around.posture(now, !!this.drag || !!pose?.react || this.loom.active || !!this.squeeze?.active || pose?.mode !== "free");
+    const posture = this.around.posture(now, !!this.drag || !!pose?.react || this.loom.active || !!this.squeeze?.active || (pose?.mode !== "free" && pose?.mode !== "perched" && (pose?.mode !== "behind" || !!pose.behind?.seek)));
+    const upThere = !this.drag?.active && !loom.big && (pose?.mode === "perched" || pose?.mode === "behind");
+    const dozing = upThere && posture === "sleep";
     const settled = !this.drag?.active && !loom.big && pose?.mode === "free" ? (pose.settle ?? posture) : null;
     const floorSit = this.floorSit.step(settled ? 1 : 0, dt, 6);
-    const slump = this.slump.step(settled === "sleep" ? 1 : 0, dt, 3);
+    const slump = this.slump.step(settled === "sleep" || dozing ? 1 : 0, dt, 3);
+    // Up there she only nods: bent over as far as on the floor she would fall off.
+    const bow = this.bow.step(settled === "sleep" ? 1 : dozing ? NOD[pose?.mode === "behind" ? "behind" : "seat"] : 0, dt, 3);
     let mood = !this.drag?.active && pose?.react ? emoteFor(pose.react.kind, pose.react.elapsedMs, pose.react.durationMs) : NEUTRAL;
     // Her face goes with her words, unless a reaction such as a poke has a face of its own.
     const answering = !pose?.react || pose.react.kind === "talk" || pose.react.kind === "alert";
@@ -743,8 +800,14 @@ export class Stage {
       if (this.lastX !== null) this.walkDistanceM += Math.abs(placed.x - this.lastX) / this.pxPerMeter;
       this.lastX = placed.x;
       character.root.position.x = meters;
-      character.root.position.y =
-        (this.floorMargin + placed.y) / this.pxPerMeter - character.seatOffsetM * Math.max(sit, floorSit) + emote.bob;
+      // Sitting down or getting up, she starts from the height she was at.
+      let base = (this.floorMargin + placed.y) / this.pxPerMeter - character.seatOffsetM * Math.max(sit, floorSit);
+      let rise = this.rise.step(0, dt, 10);
+      if (loom.big || hopping || hop.place) rise = this.rise.value = 0;
+      else if (placed.perched !== this.wasSeated && this.lastBase !== null) rise = this.rise.value = this.lastBase - base;
+      base += rise;
+      this.lastBase = loom.big ? null : base;
+      character.root.position.y = base + emote.bob;
       walking = placed.walking;
       direction = placed.direction;
       dangling = placed.held;
@@ -753,6 +816,7 @@ export class Stage {
         character.resetPhysics();
       }
     }
+    this.wasSeated = loom.big ? sits : (placed?.perched ?? false);
     this.covers = this.coversNow(behind && !hop.place, pose?.mode === "held", loom.big, dt);
     this.occluder.show(this.covers, this.height, this.pxPerMeter);
     this.bend(loom, character, hop.place || hopping ? hop.folded : 0);
@@ -767,7 +831,8 @@ export class Stage {
     const distance = this.cursor ? Math.hypot(this.cursor.x - head.x, this.cursor.y - head.y) : Infinity;
 
     const near = distance < NEAR_PX;
-    this.tier = this.governor.update(now, { hidden: !this.visible, engaged: near || this.mouth.speaking(now) || (this.loom.active && loom.phase !== "here") });
+    this.tier = this.governor.update(now, { hidden: !this.visible, engaged: (near && this.cursorMoved) || !!this.drag || this.mouth.speaking(now) || (this.loom.active && loom.phase !== "here") });
+    this.cursorMoved = false;
     const rates = PRESETS[this.quality].fps;
     let fps = rates[this.tier];
     if (fps === 0) return; // suspended: stop drawing; the visibility event restarts the loop
@@ -786,8 +851,22 @@ export class Stage {
       if (this.drag?.active || this.showing.time >= (clipSeconds(this.showing.slot) ?? 0) - FADE_S) this.showing = null;
     }
     const sitting = (placed?.perched ?? false) && !this.drag && !this.loom.active && !pose?.react && !this.squeeze?.active;
+    // Nothing wants her body on a window, or behind one.
+    const perching = this.placed && upThere && !this.drag && !this.loom.active && !hop.active && !pose?.react && !pose?.behind?.seek && !this.dialogue.busy && !this.squeeze?.active;
     const dancing = (free || sitting) && this.dancer.wants(now);
-    let idle = this.idle.update(dt, { free: free && !dancing && !tail && !this.showing, engaged: near || this.around.working, sleepy: this.around.sleepy });
+    let idle = this.idle.update(dt, {
+      free: (free && !dancing && !tail && !this.showing) || (perching && !dancing && !dozing),
+      engaged: near || this.around.working,
+      sleepy: this.around.sleepy,
+      place: pose?.mode === "perched" ? "seat" : pose?.mode === "behind" ? "behind" : "stand",
+      inward: pose?.behind ? -outward(pose.behind.side) : undefined,
+      quiet: this.around.working || this.dancer.wants(now),
+    });
+    const watch = this.watch.step(perching && pose?.mode === "perched" && this.around.watching && !near && !dozing ? 1 : 0, dt, 4);
+    if (watch > 0.001) {
+      idle = { ...idle };
+      for (const key of Object.keys(WATCHING) as (keyof IdlePose)[]) idle[key] += (WATCHING[key]! - idle[key]) * watch;
+    }
     let dance = this.dancer.update(dt, now, dancing);
     // Her own `dance` clip does the moving instead.
     if (dance && !sitting && character.clipCount("dance") > 0) dance = null;
@@ -819,13 +898,13 @@ export class Stage {
       }
     }
     const preview = this.options.idlePreview;
-    if (preview && `idle.${preview}` in IDLE_SECONDS) {
-      const slot = `idle.${preview}` as IdleSlot;
+    const slot = (preview && preview in MOVE_SECONDS ? preview : `idle.${preview}`) as Move;
+    if (preview && slot in MOVE_SECONDS) {
       // Looking around passes through the middle half way, so it is shown while turned.
-      idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : IDLE_SECONDS[slot] / 2, 1);
+      idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : MOVE_SECONDS[slot] / 2, 1);
     }
     // A gesture at a sleepy frame rate would look like a slide show.
-    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy || this.loom.active || hop.active || (behind && this.peekMoves)) fps = Math.max(fps, rates.IDLE);
+    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy || this.loom.active || hop.active || Math.abs(this.rise.value) > 0.005 || (behind && this.peekMoves)) fps = Math.max(fps, rates.IDLE);
 
     // Patting: the pointer rubbing over her head. Only while she is on her feet or sitting, and nobody holds her.
     const pattable = this.placed && !this.drag && !this.loom.active && (pose?.mode === "free" || pose?.mode === "perched");
@@ -856,6 +935,7 @@ export class Stage {
     const hold = this.squeeze?.update(dt, head, this.pxPerMeter, this.width);
     if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
     const signing = this.muteSign.update(dt, this.placed && !this.drag && !this.loom.active && !this.squeeze?.active && !behind, head, this.pxPerMeter);
+    if (this.notes.update(dt, (this.idle.current === "hum" && perching) || preview === "hum", head, this.pxPerMeter)) fps = Math.max(fps, rates.IDLE);
     if (signing) fps = Math.max(fps, rates.IDLE);
     if (loom.big) idle = { ...idle, chestPitch: idle.chestPitch + 0.1, headRoll: idle.headRoll + 0.07 * Math.sin(time * 1.3), smile: 0.4 };
     const lean = this.lean.step(loom.big ? 0 : (placed?.lean ?? 0), dt, 12);
@@ -882,7 +962,7 @@ export class Stage {
       walk: dangling ? { blend: 0.3, phase: time * 4 } : { blend, phase: walkPhase(this.walkDistanceM) },
       sit,
       floorSit,
-      slump,
+      slump: bow,
       emote,
       idle,
       clips,
@@ -911,7 +991,10 @@ export class Stage {
     if (this.placed) this.publishHitShapes(now, character);
     this.drawDebug(character);
     this.trackFps(now);
-    this.schedule(Math.max(0, 1000 / fps - (performance.now() - now)));
+    const took = performance.now() - now;
+    const report = this.load.frame(now, fps, took);
+    if (report && this.options.logLoad) this.options.host.log(report);
+    this.schedule(Math.max(0, 1000 / fps - took));
   }
 
   private publishHitShapes(now: number, character: Character): void {
@@ -927,6 +1010,12 @@ export class Stage {
     this.shapes = capsulesFromSegments(segments);
     for (const [left, top, right, bottom] of this.covers) {
       this.shapes.push({ kind: "cut", x: left, y: top, w: right - left, h: bottom - top });
+    }
+    // Her legs hang in front of the title bar. What is clicked there is the window's.
+    const on = !this.drag && !this.loom.active && this.surfaces.find((p) => p.id === this.seated?.windowId);
+    if (on) {
+      const top = this.height - this.floorMargin - on.y;
+      this.shapes.push({ kind: "cut", x: on.left, y: top, w: on.right - on.left, h: this.height - top });
     }
     const card = this.squeeze?.rect();
     if (card) this.shapes.push(card);

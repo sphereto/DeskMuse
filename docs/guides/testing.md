@@ -17,9 +17,22 @@
 | Migrations | Old-version fixtures migrate cleanly | CI |
 | No-hardcoded-character lint | Engine crates must not contain default-character identifiers | CI |
 | Windows smoke | App launches, creates windows, attaches a Stage | `windows` job |
+| Load | The app left alone: standing, sitting, hiding, behind a full-screen app. See below | `scripts/load_test.py`, `load-test` job |
 | Provider tests | Use the mock and record-replay providers (ADR-0030); real providers only in labeled checks | CI and manual |
 
 Hosted runners have no interactive desktop or real GPU. Overlay, click-through, audio and rendering cost are
 verified by running the app on a Windows machine, using the short checklist in each slice file.
+
+## The load test
+
+`scripts/load_test.py` runs the built app for about six minutes with the pointer resting near her, and fails when:
+
+- she asks for more than 25 pictures a second with nothing going on (left alone it is 15, and 30 during a movement);
+- the app itself, without its browser part, takes more than 25% of a processor core;
+- behind a full-screen app she still draws, or everything together takes more than 15% of a core;
+- she does not come back afterwards, or drawing went wrong even once.
+
+CI machines have no graphics card, so the processor draws her there. What that takes is shown but never fails the test,
+because it says little about a real PC. With `COMPANION_LOG=1` the app prints the same numbers (`[renderer] drawing:`).
 
 Every slice adds tests for new logic before the slice is done.

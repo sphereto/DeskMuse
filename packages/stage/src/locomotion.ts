@@ -22,7 +22,7 @@ export type Directive =
   | { type: "float"; fromX: number; x: number; y: number; startMs: number }
   | { type: "held"; x: number }
   | { type: "fall"; x: number; fromY: number; toY: number; gravityPxPerS2: number; startMs: number }
-  | { type: "perch"; windowId: number; relX: number; x: number; y: number }
+  | { type: "perch"; windowId: number; relX: number; x: number; y: number; react?: { kind: string; startMs: number; durationMs: number } }
   | { type: "behind"; windowId: number; side: Side; x: number; y: number; belowTop: number; head: number; seek: boolean }
   | { type: "hide"; side: Side; hiddenX: number; peekX: number; peeking: boolean; y?: number }
   | { type: "settle"; x: number; pose: SettlePose }
@@ -46,8 +46,9 @@ export interface Perch {
 /** What the Stage tells the engine about the user's hands on her. */
 export type BodyEvent =
   | { type: "grab"; x: number }
-  /** `behind`: she was let go at the side of a window. `head` is how far her head is above her feet. */
-  | { type: "drop"; x: number; y: number; behind?: { windowId: number; side: Side; head: number } }
+  /** `behind`: she was let go at the side of a window. `head` is how far her head is above her feet. `on`: she was let go on the
+   *  top edge of that window. */
+  | { type: "drop"; x: number; y: number; behind?: { windowId: number; side: Side; head: number }; on?: number }
   | { type: "poke" }
   | { type: "pat" }
   | { type: "pointerNear"; near: boolean };
@@ -139,8 +140,11 @@ export function poseAt(directive: Directive, engineMs: number): Pose {
     return { ...base, x: directive.x, y, mode: y > directive.toY ? "falling" : "free" };
   }
   if (directive.type === "perch") {
+    const { react } = directive;
+    const elapsedMs = react ? Math.max(0, engineMs - react.startMs) : 0;
     return {
       ...base,
+      react: react && elapsedMs < react.durationMs ? { kind: react.kind, elapsedMs, durationMs: react.durationMs } : null,
       x: directive.x,
       y: directive.y,
       mode: "perched",

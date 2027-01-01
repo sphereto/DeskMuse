@@ -23,7 +23,7 @@ slot, their clips are used there instead of hers.
 | `reaction.poke.vrma` | When poked |
 | `reaction.alert.vrma` | When a reminder or timer is due |
 | `gesture.talk.vrma` | While she answers you |
-| `sit.edge.vrma` | Loops while she sits on a window |
+| `sit.edge.vrma` | Loops while she sits on a window. Keep it calm: the app adds stretching, looking down, humming and nodding off on top |
 | `sit.floor.vrma` | Loops while she sits on the floor, watching a video with you |
 | `sleep.floor.vrma` | Loops while she sleeps (late at night, when you have been away a little) |
 | `held.dangle.vrma` | Loops while you hold her |

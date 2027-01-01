@@ -36,13 +36,21 @@ export function hideoutAt(hideouts: Hideout[], x: number, head: number, size: nu
   return best;
 }
 
-/** While she is held: the side she has been over for long enough. */
-export class Snap {
+/** While she is held: the place she has been over for long enough. */
+export class Snap<Place> {
+  constructor(private readonly key: (at: Place) => string) {}
+
   private over = "";
   private time = 0;
 
-  update(dt: number, at: Hideout | null): Hideout | null {
-    const key = at ? `${at.id}${at.side}` : "";
+  /** She was there already when she was picked up. */
+  hold(at: Place): void {
+    this.over = this.key(at);
+    this.time = DWELL_S;
+  }
+
+  update(dt: number, at: Place | null): Place | null {
+    const key = at ? this.key(at) : "";
     this.time = key === this.over ? this.time + dt : 0;
     this.over = key;
     return at && this.time >= DWELL_S ? at : null;

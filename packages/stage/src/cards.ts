@@ -63,6 +63,41 @@ export function rectOf(element: HTMLElement): Shape {
 
 const SIGN_S = 5;
 
+/** One note takes this long to rise and fade. */
+const NOTE_S = 2.4;
+
+/** Notes that rise from her while she hums. She makes no sound: the user may be listening to something. */
+export class Notes {
+  private readonly shown = ["♪", "♫", "♪"].map((text) => {
+    const note = document.createElement("div");
+    note.textContent = text;
+    note.hidden = true;
+    note.style.cssText = "position:fixed;left:0;top:0;pointer-events:none;color:#ff8fc4;text-shadow:0 0 2px #fff,0 0 3px #fff,0 0 4px #fff;font-weight:700";
+    document.body.append(note);
+    return note;
+  });
+  private time = 0;
+  private weight = 0;
+
+  /** True while any can be seen. */
+  update(dt: number, humming: boolean, head: { x: number; y: number }, pxPerMeter: number): boolean {
+    this.weight = Math.min(1, Math.max(0, this.weight + (humming ? dt : -dt) * 2));
+    this.time = this.weight > 0 ? this.time + dt : 0;
+    this.shown.forEach((note, i) => {
+      const age = this.time / NOTE_S - i / this.shown.length;
+      const t = age % 1;
+      note.hidden = this.weight === 0 || age < 0;
+      if (note.hidden) return;
+      const x = head.x + (0.2 + 0.05 * i + 0.03 * Math.sin(t * 9)) * pxPerMeter;
+      const y = head.y - (0.05 + 0.32 * t) * pxPerMeter;
+      note.style.transform = `translate(${x}px, ${y}px) rotate(${10 * Math.sin(t * 7 + i)}deg)`;
+      note.style.fontSize = `${0.12 * pxPerMeter}px`;
+      note.style.opacity = `${this.weight * Math.min(1, t * 5, (1 - t) * 3)}`;
+    });
+    return this.weight > 0;
+  }
+}
+
 /** "My voice is off": she holds the sign up for a few seconds. */
 export class MuteSign {
   private readonly sign = document.createElement("div");

@@ -148,6 +148,10 @@ def main():
         "wait 4",
         "say come out",
         "wait 3",
+        "say sit on the window",
+        "wait 4",
+        "say get down",
+        "wait 3",
         "say set a 5 second timer for tea",
         "wait 16",
         "answer",
@@ -181,7 +185,7 @@ def main():
         # Only used where there is no Windows clipboard.
         COMPANION_FAKE_CLIPBOARD="a copied line",
         # Only used where there is no list of windows.
-        COMPANION_FAKE_WINDOWS="100,150,560,700",
+        COMPANION_FAKE_WINDOWS="100,220,560,700",
         COMPANION_DATA_DIR=str(data),
         COMPANION_SCRIPT=str(out / "script.txt"),
         # Only in case this script dies: it closes the app itself, once the steps are done.
@@ -232,6 +236,7 @@ def main():
     checks = [
         ("the app started", "[engine] started" in text),
         ("it did not crash", "panicked" not in text),
+        ("no picture went wrong", "[renderer] error" not in text),
         ("the intro played, or was skipped for lack of a graphics card",
          "[startup] intro playing" in text or "intro skipped: no graphics card" in text),
         ("startup finished cleanly", "[startup] finished" in text and "ran out of time" not in text),
@@ -264,6 +269,8 @@ def main():
         # On Windows there may be no window of a fitting size.
         ("she hid behind a window when asked",
          '"hide": behind' in low or (WINDOWS and "no window here i can hide behind" in low)),
+        ("she sat down on a window when asked",
+         '"sit on the window": perch' in low or (WINDOWS and "no window i can sit on" in low)),
         ("she can read the clipboard", '[selftest] copied: some("a copied line")' in low),
     ]
     if WINDOWS:

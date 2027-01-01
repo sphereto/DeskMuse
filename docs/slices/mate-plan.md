@@ -62,6 +62,9 @@ Built, with a workflow that makes draft releases; see `m11-installer.md`. **Next
 ## M12. Behind your windows
 Built; see `m12-behind-windows.md`.
 
+## M13. On your windows
+Built; see `m13-on-your-windows.md`.
+
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several
 (`dance.a`, `dance.b`). Only names in `m1e-animation-clips.md` play today.
