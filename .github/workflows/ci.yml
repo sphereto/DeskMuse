@@ -1,0 +1,95 @@
+# The one workflow that reacts to pushes. It works out what changed and calls the others.
+# Make "ci-ok" the required status check: it covers every job below.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, so new advisories are noticed even when nothing changes.
+    - cron: "0 3 * * 1"
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      rust: ${{ steps.diff.outputs.rust }}
+      web: ${{ steps.diff.outputs.web }}
+      windows: ${{ steps.diff.outputs.windows }}
+      installer: ${{ steps.diff.outputs.installer }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # No usable base (manual run, schedule, new branch, force push): run everything.
+          if ! files=$(git diff --name-only "$BASE" HEAD 2>/dev/null); then files=".github/"; fi
+          has() { if grep -qE "$1" <<<"$files"; then echo true; else echo false; fi; }
+          shared='^\.github/|^characters/'
+          {
+            echo "rust=$(has "$shared|^crates/|^apps/|^Cargo\.|^rust-toolchain")"
+            echo "web=$(has "$shared|^packages/|^package\.json|^pnpm-")"
+            echo "windows=$(has "$shared|^crates/|^apps/|^packages/|^scripts/|^Cargo\.|^rust-toolchain|^package\.json|^pnpm-")"
+            # Slow, so only when something about installing changed (and weekly).
+            echo "installer=$(has '^\.github/|^apps/stage/src-tauri/(Cargo|build|tauri|installer/|src/launch)|^scripts/(package-installer|installer_test|notices)')"
+          } >>"$GITHUB_OUTPUT"
+
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    uses: ./.github/workflows/rust.yml
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    uses: ./.github/workflows/web.yml
+
+  windows:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+
+  installer:
+    needs: changes
+    if: needs.changes.outputs.installer == 'true'
+    uses: ./.github/workflows/installer.yml
+
+  security:
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+    uses: ./.github/workflows/security.yml
+
+  docs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: bash scripts/check-docs.sh
+
+  ci-ok:
+    needs: [changes, rust, web, windows, installer, security, docs]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: test "$FAILED" = "false"

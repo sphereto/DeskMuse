@@ -1,0 +1,5 @@
+packages:
+  - "packages/*"
+  - "apps/*"
+# Two weeks, like Dependabot's cooldown (.github/dependabot.yml): it cannot update a lockfile holding anything newer.
+minimumReleaseAge: 20160

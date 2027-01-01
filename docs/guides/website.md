@@ -1,12 +1,28 @@
 # The website
 
-`website/` is the page at `deskmuse.pages.dev`: plain HTML, CSS and JavaScript. There is nothing to build or install.
+`website/` is the page at `deskmuse.pages.dev`: plain HTML, CSS and JavaScript. There is nothing to build when
+you put it online: the one built file, the moving Koharu, is in the repository.
 
 - Look at it: `python -m http.server 5301 --directory website`, then open `http://localhost:5301`.
 - The download button asks GitHub for the newest release with a `-setup.exe`. Until there is one it links to GitHub.
 - Her answers and the lines of her personalities are copied from the app. Change them here when they change there.
-- Her pictures are drawn by the app itself (`?demo=perch`, `behindRight`, `react-talk` and so on, see `host.ts`).
+- Answers in **Good questions** must stay true. Check them when the app changes.
 - `_headers` sets the security rules. They allow no inline scripts or styles and no other site than `api.github.com`.
+  `blob:` is there for the textures of her model.
+
+## The moving Koharu
+
+The page starts with still pictures. Then `site.js` loads `live/koharu.min.js` (about 210 KB over the network) and
+`live/koharu.bin` (1.6 MB), and she comes to life in every `data-koharu` box. It is the app's own character code
+(`packages/stage/src/website.ts` uses `vrm.ts`, `idle.ts`, `dance.ts`, `loom.ts` and so on), so she moves as in the app.
+
+The pictures stay, and nothing big is loaded, without a graphics card, with reduced motion, with data saving or on a
+slow connection. If she turns out slow, the pictures come back. **Pause Koharu** stops all movement.
+
+- Try her on a computer without a graphics card: `http://localhost:5301/?live=force`.
+- After changing how she moves or looks: `pnpm --filter @companion/stage build:website`.
+- After changing her model: `pip install pillow==11.3.0`, then `python scripts/web_model.py`.
+- After changing `FRAMES` in `website.ts`, the still pictures no longer line up: take new ones from her canvas.
 
 ## Putting it online (once)
 

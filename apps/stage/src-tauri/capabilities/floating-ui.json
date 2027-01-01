@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "floating-ui",
+  "description": "Lets the input bar, history and panel windows listen to events, and the bar be dragged and placed.",
+  "windows": ["bar", "history", "panel"],
+  "permissions": ["core:default", "core:window:allow-start-dragging", "core:window:allow-set-position"]
+}

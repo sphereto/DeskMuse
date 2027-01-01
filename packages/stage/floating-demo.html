@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Floating UI demo (not part of the build)</title>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; height: 100vh; background: #5d7391; }
+      iframe { position: fixed; border: 0; }
+      #history { right: 24px; bottom: 96px; width: 400px; height: 600px; border-radius: 10px; }
+      #bar { left: 50%; bottom: 24px; width: 440px; height: 72px; transform: translateX(-50%); }
+    </style>
+  </head>
+  <body>
+    <iframe id="history" src="/history.html" title="History" hidden></iframe>
+    <iframe id="bar" src="/bar.html" title="Input bar"></iframe>
+    <script>
+      const history_ = document.getElementById("history");
+      addEventListener("message", (event) => {
+        if (event.origin !== location.origin || !event.data.floating) return;
+        history_.hidden = event.data.floating === "hide" || !history_.hidden;
+      });
+    </script>
+  </body>
+</html>

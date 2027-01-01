@@ -1,0 +1,24 @@
+{
+  "name": "@companion/dialogue",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": {
+    "dev": "vite --config demo/vite.config.ts",
+    "build:demo": "vite build --config demo/vite.config.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": { "three": "^0.187.0" },
+  "devDependencies": {
+    "@pixiv/three-vrm": "^3",
+    "@pixiv/three-vrm-animation": "^3",
+    "@types/node": "^22.20.8",
+    "@types/three": "^0.187.0",
+    "three": "^0.187.0",
+    "typescript": "^5",
+    "vite": "^7",
+    "vitest": "^4.1.12"
+  }
+}

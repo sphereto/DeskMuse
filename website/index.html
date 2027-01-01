@@ -22,7 +22,7 @@
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top">
   <a class="name" href="#main">DeskMuse</a>
-  <nav aria-label="Main"><a href="#ask">Ask her</a><a href="#lives">What she does</a><a href="#privacy">Privacy</a><a href="https://github.com/sphereto/DeskMuse">GitHub</a></nav>
+  <nav aria-label="Main"><a href="#ask">Ask her</a><a href="#lives">What she does</a><a href="#privacy">Privacy</a><a href="#questions">Questions</a><a href="https://github.com/sphereto/DeskMuse">GitHub</a></nav>
 </header>
 
 <main id="main">
@@ -35,12 +35,12 @@
   </svg>
   <div class="desk">
     <div class="perch">
-      <p class="says" id="says" aria-live="polite">A seat with a view!</p>
-      <button class="her" id="her" aria-label="Poke Koharu">
-        <img src="img/sit.webp" width="520" height="870" alt="Koharu, a young woman in a pink top, sitting on the edge of the window" class="on" data-pose="sit">
-        <img src="img/kick.webp" width="520" height="870" alt="" data-pose="kick">
-        <img src="img/hum.webp" width="520" height="870" alt="" data-pose="hum">
-        <img src="img/stretch.webp" width="520" height="870" alt="" data-pose="stretch">
+      <p class="says" id="says">A seat with a view!</p>
+      <button class="her koharu" id="her" data-koharu="perch" aria-label="Poke Koharu">
+        <img src="img/sit.webp" width="600" height="1004" alt="Koharu, a young woman in a pink top, sitting on the edge of the window" class="on" data-pose="sit" fetchpriority="high">
+        <img src="img/kick.webp" width="600" height="1004" alt="" data-pose="kick" loading="lazy" fetchpriority="low">
+        <img src="img/hum.webp" width="600" height="1004" alt="" data-pose="hum" loading="lazy" fetchpriority="low">
+        <img src="img/stretch.webp" width="600" height="1004" alt="" data-pose="stretch" loading="lazy" fetchpriority="low">
       </button>
     </div>
     <div class="window big">
@@ -66,14 +66,14 @@
     <div class="talk">
       <p class="you" id="you">what is 18 × 24?</p>
       <p class="reply" id="reply" aria-live="polite">That's 432.</p>
-      <img src="img/stand.webp" width="330" height="975" alt="Koharu standing and listening" loading="lazy">
+      <div class="koharu" data-koharu="stand"><img src="img/stand.webp" width="370" height="1094" alt="Koharu standing and listening" loading="lazy"></div>
     </div>
   </div>
 </section>
 
 <section class="due" id="due">
   <div class="wrap two">
-    <img src="img/due.webp" width="803" height="1058" alt="Koharu close up, filling the screen" loading="lazy">
+    <div class="koharu" data-koharu="due"><img src="img/due.webp" width="923" height="1230" alt="Koharu close up, filling the screen" loading="lazy"></div>
     <div>
       <h2>You won't miss this one</h2>
       <p>When a timer or reminder is up she vanishes, comes back huge, and knocks on the inside of your screen. Ask her to wake you and she keeps knocking, a little louder each time. In a full-screen game she waits until you're done.</p>
@@ -101,7 +101,7 @@
         </ul>
       </div>
     </div>
-    <img src="img/behind.webp" width="134" height="750" alt="Koharu looking out from behind the window" loading="lazy">
+    <div class="koharu" data-koharu="behind"><img src="img/behind.webp" width="208" height="1164" alt="Koharu looking out from behind the window" loading="lazy"></div>
   </div>
 </section>
 
@@ -113,7 +113,7 @@
       <div class="chips" id="moods"></div>
       <p class="quote" id="mood" aria-live="polite">You've been at it for a good while. Stretch a little, and drink some water?</p>
     </div>
-    <img src="img/dance.webp" width="365" height="975" alt="Koharu dancing" loading="lazy">
+    <div class="koharu" data-koharu="moods"><img src="img/dance.webp" width="365" height="975" alt="Koharu dancing" loading="lazy"></div>
   </div>
 </section>
 
@@ -148,13 +148,32 @@
   </div>
 </section>
 
+<section class="faq" id="questions">
+  <div class="wrap two">
+    <h2>Good questions</h2>
+    <div>
+      <details><summary>Will she be in my way?</summary><p>Clicks go straight through to whatever is behind her, except on her herself. Drag her wherever you like, make her smaller or bigger in Settings, or say “hide”. She leaves the screen during full-screen games and videos.</p></details>
+      <details><summary>Will she slow down my PC?</summary><p>She draws fewer pictures a second when nothing is going on or you're on battery, and none at all while a full-screen app is in front. Settings has a lighter mode for older PCs. Without a graphics card she is hard work for the processor.</p></details>
+      <details><summary>Does she need the internet?</summary><p>Not for reminders, timers, lists and other everyday commands. Talking to her needs one download of about 150 MB first. The weather and online AI services need a connection.</p></details>
+      <details><summary>Do I need an AI account?</summary><p>No. With one, you can chat with her about anything and she can read documents for you. That service may charge you for it. An AI on your own PC, such as Ollama, works too.</p></details>
+      <details><summary>How do I keep her quiet?</summary><p>Say “be quiet” and she stops talking. “Mute voice” in her menu next to the clock keeps her silent, and she'll still write what she says.</p></details>
+      <details><summary>Does she run on a Mac, Linux or a phone?</summary><p>No, only on Windows 10 and 11.</p></details>
+    </div>
+  </div>
+</section>
+
 <section class="night">
   <svg class="stars" viewBox="0 0 1440 500" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
     <path fill="#fff3cf" d="M1190 70a62 62 0 1 0 58 84 50 50 0 1 1-58-84z"/>
     <g fill="#fff"><circle cx="90" cy="90" r="2"/><circle cx="210" cy="200" r="1.5"/><circle cx="330" cy="60" r="2.5"/><circle cx="470" cy="150" r="1.5"/><circle cx="610" cy="50" r="2"/><circle cx="760" cy="120" r="1.5"/><circle cx="880" cy="40" r="2"/><circle cx="1010" cy="190" r="2"/><circle cx="1090" cy="60" r="1.5"/><circle cx="1330" cy="220" r="2"/><circle cx="1390" cy="70" r="1.5"/><circle cx="150" cy="330" r="1.5"/><circle cx="1290" cy="340" r="1.5"/></g>
   </svg>
   <div class="desk">
-    <div class="perch"><img src="img/sleep.webp" width="520" height="870" alt="Koharu asleep, sitting on the window" loading="lazy"></div>
+    <div class="perch">
+      <p class="says" id="sleepsays">Zzz...</p>
+      <button class="her koharu" id="sleeper" data-koharu="sleep" aria-label="Pat Koharu awake">
+        <img src="img/sleep.webp" width="600" height="1004" alt="Koharu asleep, sitting on the window" class="on" loading="lazy">
+      </button>
+    </div>
     <div class="window big">
       <div class="bar"><span>Before you download</span><i></i><i></i><i></i></div>
       <div class="inside">
@@ -165,6 +184,7 @@
           <li><b>Windows will warn you</b> about the installer, because it has no paid signature yet. Choose <b>More info</b>, then <b>Run anyway</b>. Only do that with a file from this page or our GitHub.</li>
         </ul>
         <p class="go"><a class="button" id="get2" href="https://github.com/sphereto/DeskMuse">Follow along on GitHub</a></p>
+        <p class="small" id="sum" hidden>To check the file, its SHA-256 is <code id="hash"></code></p>
       </div>
     </div>
   </div>
@@ -174,5 +194,6 @@
   </footer>
 </section>
 </main>
+<button class="pause" id="pause" hidden><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path id="pauseicon" fill="currentColor" d="M3 2h4v12H3zM9 2h4v12H9z"/></svg><span id="pausetext">Pause Koharu</span></button>
 </body>
 </html>
