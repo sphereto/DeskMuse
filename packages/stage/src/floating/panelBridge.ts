@@ -36,6 +36,12 @@ export interface HerView {
   clips: string[];
 }
 
+/** Which version this is. `licences` is false for a build that was not installed. */
+export interface AboutView {
+  version: string;
+  licences: boolean;
+}
+
 export type Tab = "plans" | "memory" | "assistant" | "settings";
 
 export interface PanelBridge {
@@ -156,6 +162,7 @@ function demoBridge(): PanelBridge {
         ai_settings_get: settings,
         her_get: her,
         helper_edit: helper,
+        about_get: { version: "0.1.0", licences: true },
       };
       return structuredClone(views[command]) as T;
     },

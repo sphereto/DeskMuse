@@ -44,6 +44,8 @@ license summary).
 - **From GitHub:** push to `main` or open a pull request; the "ci" run builds it when code changed. To build by
   hand, open Actions, choose "windows", Run workflow (pick debug or release). Either way, download
   "DeskMuse-test-windows" from the run's Artifacts.
+- **The installer:** `./scripts/package-installer.ps1`, or run the "installer" workflow. Releases: `../runbooks/release.md`.
+- Only one copy runs at a time, unless `COMPANION_DATA_DIR` gives it a data folder of its own.
 - The debug build opens a console window with logs; the release build has no console.
 
 ## Running the Stage (Slice 1)

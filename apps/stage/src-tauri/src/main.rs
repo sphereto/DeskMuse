@@ -18,6 +18,7 @@ mod clips;
 mod engine;
 mod floating;
 mod helper;
+mod launch;
 mod listen;
 mod music;
 mod perception;
@@ -184,14 +185,7 @@ fn menu_action(app: &AppHandle, id: &str) {
             // An open settings panel reads the choices again.
             let _ = app.emit("her-changed", ());
         }
-        "toggle" => {
-            let open = toggle_stage(app);
-            if let Some(item) = app.try_state::<ToggleItem>() {
-                let _ = item
-                    .0
-                    .set_text(if open { "Hide Stage" } else { "Show Stage" });
-            }
-        }
+        "toggle" => toggle_from_menu(app),
         _ => {}
     }
 }
@@ -793,6 +787,16 @@ fn toggle_stage(app: &AppHandle) -> bool {
     }
 }
 
+/// Hides or shows her, and keeps the words in the tray menu right.
+fn toggle_from_menu(app: &AppHandle) {
+    let open = toggle_stage(app);
+    if let Some(item) = app.try_state::<ToggleItem>() {
+        let _ = item
+            .0
+            .set_text(if open { "Hide Stage" } else { "Show Stage" });
+    }
+}
+
 // ---- the cursor thread -------------------------------------------------------------------------------
 
 /// Window origin and scale, cached because asking for them hops to the UI thread.
@@ -981,9 +985,17 @@ fn apply_visibility(window: &WebviewWindow, shared: &SharedState, hide: bool) {
 }
 
 fn main() {
+    if launch::errand() {
+        return;
+    }
     let shared: SharedState = Arc::new(Mutex::new(Shared::default()));
 
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    // First of all plugins, so that a second copy ends before it touches anything.
+    if let Some(only_one) = launch::only_one() {
+        builder = builder.plugin(only_one);
+    }
+    let app = builder
         .manage(shared)
         .manage(StageControl::default())
         .manage(perception::SurfacesState::default())
@@ -1058,6 +1070,8 @@ fn main() {
             ai_key_forget,
             get_surfaces,
             open_chat,
+            launch::about_get,
+            launch::about_open,
             floating::ui_history_toggle,
             floating::ui_history_hide,
             floating::ui_panel_hide,
@@ -1065,6 +1079,9 @@ fn main() {
             floating::ui_wheel_action
         ])
         .setup(move |app| {
+            if launch::nothing_to_quit() {
+                std::process::exit(0);
+            }
             let handle = app.handle();
             // The voice exists before the engine, which speaks through it. It stays muted until the engine has set
             // up the settings file and the saved choice can be read below.

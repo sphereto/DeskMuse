@@ -1,7 +1,7 @@
 [package]
 name = "stage-app"
-description = "The Stage: a transparent, click-through desktop window that hosts the character renderer (Slice 1)."
-version = "0.0.0"
+description = "DeskMuse"
+version = "0.1.0"
 edition = "2024"
 publish = false
 
@@ -29,6 +29,7 @@ voice = { path = "../../../crates/voice" }
 shrink = { path = "../../../crates/shrink" }
 tauri-plugin-global-shortcut = "2"
 zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+tauri-plugin-single-instance = "2"
 
 [lints.rust]
 unsafe_code = "deny"

@@ -59,3 +59,4 @@ supersede them with a new ADR.
 | 0041 | She remembers what is ahead of you, and may speak first | Accepted |
 | 0042 | She fills the screen when something is due, and notices which app is in front | Accepted |
 | 0043 | An assistant that asks first | Accepted |
+| 0044 | An unsigned installer for one user, and releases made by hand | Accepted |

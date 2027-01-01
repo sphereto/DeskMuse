@@ -44,7 +44,7 @@ Done when: a reminder set yesterday reaches you today after a restart.
 
 ## M7. What the best desktop mates do
 Dancing to music, your own character, graphics choices and a one-click speech download are built; see
-`m7-mate-features.md`. **Left:** a try on Windows, an installer.
+`m7-mate-features.md`. **Left:** a try on Windows.
 
 ## M8. She knows you
 What is coming up in your life, greetings, personalities and a face that follows her words are built; see `m8-heart.md`.
@@ -55,7 +55,9 @@ built. See `m9-screen-life.md`.
 
 ## M10. The assistant half
 Reading documents and copied text, several things at once, routines, tidying folders, asking first and a log are built; see
-`m10-assistant.md`. **Next:** the installer and a first release.
+`m10-assistant.md`. 
+## M11. The installer
+Built, with a workflow that makes draft releases; see `m11-installer.md`. **Next:** the first release, tried on a real PC.
 
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several

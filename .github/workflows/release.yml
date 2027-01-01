@@ -1,0 +1,50 @@
+# Makes a draft release with the installer, once it has been tried. Nobody sees a draft until it is published by hand.
+# Actions, "release", Run workflow. How: docs/runbooks/release.md.
+name: release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: release
+
+jobs:
+  installer:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/installer.yml
+
+  draft:
+    needs: installer
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: DeskMuse-installer
+          path: installer
+      - name: make the draft
+        working-directory: installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+        run: |
+          sha256sum --check <(tr -d '\r' <SHA256SUMS.txt)
+          version=$(ls *-setup.exe | cut -d_ -f2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "::error::v$version exists already. Raise the version in apps/stage/src-tauri/Cargo.toml, or delete the old draft."
+            exit 1
+          fi
+          cat >notes.md <<NOTES
+          Download **DeskMuse_${version}_x64-setup.exe** and open it. It needs Windows 10 (22H2) or 11, 64-bit, and no
+          administrator rights. Installing over an older version keeps everything she knows.
+
+          Windows will say it "protected your PC", because the file has no paid signature yet: choose **More info**, then
+          **Run anyway**. To check your download first, compare its SHA-256 with SHA256SUMS.txt.
+          NOTES
+          gh release create "v$version" --draft --prerelease --target "$COMMIT" --title "DeskMuse $version" \
+            --notes-file notes.md --generate-notes ./*-setup.exe SHA256SUMS.txt

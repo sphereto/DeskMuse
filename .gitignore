@@ -45,5 +45,8 @@ Thumbs.db
 apps/stage/src-tauri/target/
 apps/stage/src-tauri/gen/
 
+# Collected for the installer by scripts/package-installer.ps1
+apps/stage/src-tauri/installer/made/
+
 # Windows test build output
 dist-windows/

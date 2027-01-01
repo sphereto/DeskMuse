@@ -1,6 +1,7 @@
 //! Push-to-talk: record while the button is held, then turn the sound into text with whisper.cpp on this PC.
 //! Nothing is sent anywhere, and the recording is deleted once it has been read.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
@@ -125,6 +126,21 @@ fn threads(cores: usize) -> usize {
     (cores / 2).clamp(1, 4)
 }
 
+/// The search path with Microsoft's C++ files on it, which the installer puts next to the program. The speech program
+/// needs them, and a new PC may not have them. `None` when they are not there (a test build).
+fn with_runtime() -> Option<OsString> {
+    let ours = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("speech-runtime");
+    if !ours.is_dir() {
+        return None;
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    // Last, so a newer copy that Windows already has wins.
+    std::env::join_paths(std::env::split_paths(&path).chain([ours])).ok()
+}
+
 /// Runs the one program from the speech folder, with fixed arguments and no shell.
 fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
     let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
@@ -138,6 +154,9 @@ fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
         .args(["-t", &threads(cores).to_string()])
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if let Some(path) = with_runtime() {
+        command.env("PATH", path);
+    }
     #[cfg(windows)]
     {
         // CREATE_NO_WINDOW: no console window flashing up.
@@ -158,6 +177,12 @@ fn recognise(dir: &Path, wav: &Path) -> Result<String, String> {
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
     if !output.status.success() {
+        // STATUS_DLL_NOT_FOUND
+        if output.status.code() == Some(0xC000_0135_u32 as i32) {
+            return Err(
+                "speech recognition needs the Microsoft Visual C++ Redistributable (x64)".into(),
+            );
+        }
         return Err(format!("{PROGRAM} failed ({})", output.status));
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())

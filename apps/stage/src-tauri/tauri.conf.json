@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DeskMuse",
-  "version": "0.0.0",
   "identifier": "dev.companion.stage",
   "build": {
     "frontendDist": "../../../packages/stage/dist",

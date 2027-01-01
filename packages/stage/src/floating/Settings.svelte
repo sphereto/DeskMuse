@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { fieldsFor, formFrom, keyNote, settingsFrom, type FormValues, type SettingsView } from "../aisettings";
-  import type { HerView, PanelBridge } from "./panelBridge";
+  import type { AboutView, HerView, PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
   import Page from "./ui/Page.svelte";
@@ -12,6 +12,8 @@
   let { bridge }: { bridge: PanelBridge } = $props();
 
   let her = $state<HerView | null>(null);
+  let about = $state<AboutView | null>(null);
+  let aboutMessage = $state("");
   let ai = $state.raw<SettingsView | null>(null);
   let form = $state<FormValues>({ provider: "off", model: "", baseUrl: "", cap: "", priceIn: "", priceOut: "" });
   let key = $state("");
@@ -45,6 +47,11 @@
     form = formFrom(ai.settings);
     key = "";
     if (!ai.canSave) say("This run has nowhere to save settings.", true);
+  }
+
+  function openPage(page: "releases" | "licences"): void {
+    aboutMessage = "";
+    bridge.invoke("about_open", { page }).catch((error) => (aboutMessage = String(error)));
   }
 
   // Each choice here applies as soon as it is made.
@@ -133,6 +140,10 @@
     void bridge.on("speech-progress", (payload) => (speechPercent = (payload as { percent: number }).percent));
     void bridge.on("her-changed", () => void loadHer().catch(herFail));
     void loadHer().catch(herFail);
+    void bridge.invoke<AboutView>("about_get").then(
+      (view) => (about = view),
+      () => {},
+    );
     void loadAi().catch((error) => say(String(error), true));
   });
 </script>
@@ -296,6 +307,17 @@
       {/if}
     </div>
   </details>
+
+  {#if about}
+    <Card title="About">
+      <Row>
+        <span class="grow">DeskMuse {about.version}</span>
+        <Button onclick={() => openPage("releases")}>New versions</Button>
+        {#if about.licences}<Button onclick={() => openPage("licences")}>Licences</Button>{/if}
+      </Row>
+    </Card>
+    {#if aboutMessage}<p class="note failed" role="status">{aboutMessage}</p>{/if}
+  {/if}
 </Page>
 
 <style>

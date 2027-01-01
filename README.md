@@ -2,7 +2,7 @@
 
 Koharu lives on your Windows desktop. She talks and listens, keeps your reminders and lists, and helps with small everyday things.
 
-> **Early test build.** There's no installer or release yet.
+> **Early version.** Expect rough edges.
 
 ## What she can do
 
@@ -22,6 +22,10 @@ Koharu lives on your Windows desktop. She talks and listens, keeps your reminder
 Type to her, or hold **Ctrl+Alt+Space** and speak. Chatting with an AI model is optional: Anthropic, or an OpenAI-style service such as a local Ollama.
 
 ## Try it
+
+Get the newest `DeskMuse_…_x64-setup.exe` from [Releases](../../releases) and open it. It needs Windows 10 (22H2) or 11, and no administrator rights. Windows will warn that it doesn't know the file, because it isn't signed yet: choose **More info**, then **Run anyway**.
+
+**No release there yet, or want the newest test build?**
 
 1. Open the [Actions tab](../../actions/workflows/ci.yml) and pick a recent successful **ci** run on `main`.
 2. Download **DeskMuse-test-windows** (needs a GitHub account).
