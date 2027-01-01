@@ -379,6 +379,11 @@ impl Heart {
         local(ms, &self.zone).map_or(12, |t| t.hour())
     }
 
+    /// Whether she may speak without being spoken to.
+    pub fn speaks_first(&self) -> bool {
+        self.talks_first
+    }
+
     /// Her words for something the user asked for, such as an alarm. `None` if there are none for `key`.
     pub fn words_for(&mut self, key: &str, now_ms: u64, event: &str) -> Option<String> {
         self.line(key, now_ms, event, None)

@@ -32,6 +32,13 @@ pub enum Shape {
         w: f64,
         h: f64,
     },
+    /// A window she is standing behind: her body does not count inside it. Cards (`Rect`) still do.
+    Cut {
+        x: f64,
+        y: f64,
+        w: f64,
+        h: f64,
+    },
 }
 
 impl Shape {
@@ -47,6 +54,8 @@ impl Shape {
                 let dy = (y - py).max(0.0).max(py - (y + h));
                 dx.hypot(dy)
             }
+            // Never something to click on.
+            Shape::Cut { .. } => f64::INFINITY,
         }
     }
 
@@ -78,7 +87,18 @@ impl HitMap {
     }
 
     pub fn contains(&self, x: f64, y: f64) -> bool {
-        self.shapes.iter().any(|s| s.contains(x, y))
+        let cut = self.shapes.iter().any(|s| match *s {
+            Shape::Cut {
+                x: left,
+                y: top,
+                w,
+                h,
+            } => x >= left && x < left + w && y >= top && y < top + h,
+            _ => false,
+        });
+        self.shapes
+            .iter()
+            .any(|s| s.contains(x, y) && (!cut || matches!(s, Shape::Rect { .. })))
     }
 
     /// Distance to the nearest shape, or infinity if there are none.

@@ -9,6 +9,7 @@
 //! Positions are in Stage pixels (the CSS pixels of the Stage window) along the floor, measured from the left edge. The Stage
 //! tells the brain how wide the floor is; the brain tells the Stage where to walk.
 
+mod behind;
 pub mod conversation;
 pub mod life;
 mod profile;
@@ -17,6 +18,7 @@ pub mod surfaces;
 #[cfg(test)]
 mod tests;
 
+pub use behind::{Hideout, hideouts};
 pub use profile::{
     ActivitiesProfile, ActivityDef, ActivityKind, ForcedStates, ProfileError, ReactionDef,
     Reactions, Speech, StateDef, Trigger,
@@ -175,6 +177,20 @@ pub enum Directive {
         #[serde(default)]
         y: f64,
     },
+    /// Behind a window, looking out from its left or right side. The Stage keeps her there as the window moves (her feet
+    /// are `below_top` under its top edge); `x`, the window's side, and `y` are where she was when last heard about.
+    #[serde(rename_all = "camelCase")]
+    Behind {
+        window_id: u64,
+        side: Side,
+        x: f64,
+        y: f64,
+        below_top: f64,
+        /// How far her head is above her feet.
+        head: f64,
+        /// Hide and seek: hardly any of her shows.
+        seek: bool,
+    },
 }
 
 /// "At this time, she started doing this."
@@ -264,6 +280,8 @@ enum Doing {
     Falling,
     Hidden,
     Perched,
+    /// Looking out from behind a window.
+    Behind,
     /// Reacting to a poke or a pat.
     Reacting,
     /// Running to a screen edge to hide.
@@ -317,6 +335,8 @@ pub struct Brain {
     previous: Option<usize>,
     /// Window edges she can sit on, as last reported by the Stage. Not saved: the host reports them again.
     perches: Vec<Perch>,
+    /// Sides of windows she can look out from. Like `perches`.
+    hideouts: Vec<Hideout>,
     /// When she was recently poked (engine ms), for the escalating ladder.
     recent_pokes: Vec<u64>,
     /// When she last spoke (engine ms), for the minimum gap between lines.
@@ -363,6 +383,7 @@ impl Brain {
             current: placeholder,
             previous: None,
             perches: Vec::new(),
+            hideouts: Vec::new(),
             recent_pokes: Vec::new(),
             last_said_ms: None,
             last_lines: BTreeMap::new(),
@@ -405,6 +426,7 @@ impl Brain {
             current: snapshot.current,
             previous: snapshot.previous,
             perches: Vec::new(),
+            hideouts: Vec::new(),
             recent_pokes: snapshot.recent_pokes,
             last_said_ms: snapshot.last_said_ms,
             last_lines: snapshot.last_lines,
@@ -435,6 +457,7 @@ impl Brain {
             .collect();
         let _ = self.sim.advance(&contexts, away_ms);
         self.perches.clear();
+        self.hideouts.clear();
         let now = self.now_ms();
         if !self.life {
             return self.resume_in_place(now);
@@ -454,7 +477,7 @@ impl Brain {
         let x = self.position_at(now_ms);
         let y = self.height();
         match self.current.directive.clone() {
-            Directive::Float { .. } | Directive::Perch { .. } => Event {
+            Directive::Float { .. } | Directive::Perch { .. } | Directive::Behind { .. } => Event {
                 at_ms: now_ms,
                 activity: self.activity_id().to_string(),
                 directive: self.current.directive.clone(),
@@ -519,7 +542,8 @@ impl Brain {
             Directive::Float { y, .. }
             | Directive::React { y, .. }
             | Directive::Hide { y, .. }
-            | Directive::Perch { y, .. } => y,
+            | Directive::Perch { y, .. }
+            | Directive::Behind { y, .. } => y,
             Directive::Fall { to_y, .. } => to_y,
             _ => 0.0,
         }
@@ -569,6 +593,7 @@ impl Brain {
             Doing::Falling => "falling",
             Doing::Hidden => "hidden",
             Doing::Perched => "perched",
+            Doing::Behind => "behind",
             Doing::Reacting => "react",
             Doing::Fleeing(_) => "flee",
             Doing::Retreating { index, .. } => &self.activities.activities[index].id,
@@ -598,6 +623,7 @@ impl Brain {
             | Directive::Float { x, .. }
             | Directive::Fall { x, .. }
             | Directive::Perch { x, .. }
+            | Directive::Behind { x, .. }
             | Directive::Settle { x, .. }
             | Directive::React { x, .. } => *x,
             Directive::Hide {
@@ -670,9 +696,17 @@ impl Brain {
                         };
                         events.push(self.emerge(step_to, side, x));
                     }
+                    // Nobody found her.
+                    Doing::Behind if self.current.ends_ms != u64::MAX => {
+                        events.push(self.step_out(step_to))
+                    }
                     // Being held, perched or hidden for good has no end time (ends_ms is the far future), so
                     // this cannot be reached.
-                    Doing::Placed | Doing::Held | Doing::Hidden | Doing::Perched => break,
+                    Doing::Placed
+                    | Doing::Held
+                    | Doing::Hidden
+                    | Doing::Perched
+                    | Doing::Behind => break,
                 }
             }
         }
@@ -692,6 +726,7 @@ impl Brain {
             Directive::Held { .. }
             | Directive::Fall { .. }
             | Directive::Perch { .. }
+            | Directive::Behind { .. }
             | Directive::Float { .. } => None,
             Directive::Hide { side, peeking, .. } => Some(self.hide(now, side, peeking)),
             _ => {
@@ -781,14 +816,14 @@ impl Brain {
         events
     }
 
-    /// True while something about the windows matters right now (she is held, falling or sitting on one), so
+    /// True while something about the windows matters right now (she is held, falling, sitting on one or behind one), so
     /// the host should look at them often. Otherwise it can look rarely.
     pub fn wants_fast_surfaces(&self) -> bool {
-        self.has_gravity()
-            && matches!(
-                self.current.doing,
-                Doing::Held | Doing::Falling | Doing::Perched
-            )
+        match self.current.doing {
+            Doing::Held | Doing::Behind => true,
+            Doing::Falling | Doing::Perched => self.has_gravity(),
+            _ => false,
+        }
     }
 
     /// A press on her that was not a drag. If she is hiding she comes out. Otherwise she reacts, and a run of pokes
@@ -806,6 +841,7 @@ impl Brain {
                 let from_x = if peeking { peek_x } else { hidden_x };
                 Some(self.emerge(now_ms, side, from_x))
             }
+            Directive::Behind { .. } => Some(self.step_out(now_ms)),
             // In the user's hand, in the air, or already running away: a poke changes nothing.
             Directive::Held { .. } | Directive::Fall { .. } => None,
             _ if matches!(self.current.doing, Doing::Fleeing(_)) => None,
@@ -831,7 +867,10 @@ impl Brain {
     pub fn pat(&mut self, now_ms: u64) -> Option<Event> {
         self.advance_to(now_ms);
         match self.current.directive {
-            Directive::Hide { .. } | Directive::Held { .. } | Directive::Fall { .. } => None,
+            Directive::Hide { .. }
+            | Directive::Held { .. }
+            | Directive::Fall { .. }
+            | Directive::Behind { .. } => None,
             _ if matches!(self.current.doing, Doing::Fleeing(_)) => None,
             _ => {
                 let def = if self.is_asleep() {
@@ -933,6 +972,7 @@ impl Brain {
                 Doing::Held => "being held up in the air by the user".to_string(),
                 Doing::Falling => "falling through the air".to_string(),
                 Doing::Hidden => "hiding at the edge of the screen".to_string(),
+                Doing::Behind => "peeking out from behind a window".to_string(),
                 Doing::Perched => "sitting on the title bar of a window".to_string(),
                 Doing::Fleeing(_) | Doing::Retreating { .. } => {
                     "running to hide at the edge of the screen".to_string()
@@ -1189,7 +1229,7 @@ impl Brain {
             Doing::Held => &activities.states.held.contexts,
             Doing::Falling => &activities.states.falling.contexts,
             Doing::Hidden => &activities.states.hidden.contexts,
-            Doing::Perched => &activities.states.perched.contexts,
+            Doing::Perched | Doing::Behind => &activities.states.perched.contexts,
             Doing::Reacting => &activities.states.reacting.contexts,
             Doing::Fleeing(_) => &activities.states.fleeing.contexts,
             Doing::Retreating { index, .. } => &activities.activities[index].contexts,

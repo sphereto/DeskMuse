@@ -20,10 +20,16 @@ pub fn input_idle_ms() -> u64 {
     u64::from(now.wrapping_sub(last.dwTime))
 }
 
+/// For testing elsewhere: `COMPANION_FAKE_IDLE_MS` is the answer, or `@` and the path of a file to read it from.
 #[cfg(not(windows))]
 pub fn input_idle_ms() -> u64 {
     std::env::var("COMPANION_FAKE_IDLE_MS")
         .ok()
+        .and_then(|ms| match ms.strip_prefix('@') {
+            Some(path) => std::fs::read_to_string(path).ok(),
+            None => Some(ms),
+        })
+        .map(|ms| ms.trim().to_string())
         .and_then(|ms| ms.parse().ok())
         .unwrap_or(0)
 }

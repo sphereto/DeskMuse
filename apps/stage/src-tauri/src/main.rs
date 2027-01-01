@@ -216,9 +216,9 @@ fn engine_attach(
     })
 }
 
-/// The window edges she can sit on right now (the watcher also sends a `surfaces` event whenever they change).
+/// The window edges she can sit on or hide at right now (the watcher also sends a `surfaces` event whenever they change).
 #[tauri::command]
-fn get_surfaces(state: State<'_, perception::SurfacesState>) -> Vec<brain::Perch> {
+fn get_surfaces(state: State<'_, perception::SurfacesState>) -> perception::Places {
     state.latest()
 }
 

@@ -3,7 +3,9 @@
 export type Shape =
   | { kind: "circle"; x: number; y: number; r: number }
   | { kind: "capsule"; ax: number; ay: number; bx: number; by: number; r: number }
-  | { kind: "rect"; x: number; y: number; w: number; h: number };
+  | { kind: "rect"; x: number; y: number; w: number; h: number }
+  /** A window in front of her: her body takes no clicks there. */
+  | { kind: "cut"; x: number; y: number; w: number; h: number };
 
 export interface Segment {
   a: { x: number; y: number };

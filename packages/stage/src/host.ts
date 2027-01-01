@@ -6,6 +6,7 @@ import type { Presence } from "./around";
 import type { MusicState } from "./dance";
 import type { Due } from "./loom";
 import type { Shape } from "./hitmap";
+import type { Hideout } from "./peek";
 import type { SqueezeDone, SqueezeOffer } from "./squeeze";
 import type { BodyEvent, BodyView, Directive, EngineEvent, Floor, Perch } from "./locomotion";
 
@@ -29,6 +30,12 @@ export interface ClipFile {
   slot: ClipSlot;
   /** The file name without its ending: the slot, or the slot and a name of its own ("dance.salsa"). */
   name: string;
+}
+
+/** What the windows on the desktop offer her. */
+export interface Places {
+  perches: Perch[];
+  hideouts: Hideout[];
 }
 
 export interface Host {
@@ -67,10 +74,10 @@ export interface Host {
   engineAttach(floor: Floor): Promise<BodyView | null>;
   /** Called whenever the engine starts a new activity. */
   onEngineEvent(callback: (event: EngineEvent) => void): void;
-  /** The window edges she can sit on right now (empty when the host cannot see windows). */
-  getSurfaces(): Promise<Perch[]>;
+  /** The window edges she can sit on or hide at right now (none when the host cannot see windows). */
+  getSurfaces(): Promise<Places>;
   /** Called whenever the window edges change. */
-  onSurfaces(callback: (perches: Perch[]) => void): void;
+  onSurfaces(callback: (places: Places) => void): void;
   /** Tells the engine what the user did to her (picked her up, let go, poked her, came near). */
   bodyEvent(event: BodyEvent): void;
   /** Called when the user changes her size in the settings. */
@@ -223,19 +230,40 @@ async function createTauriHost(): Promise<Host> {
     },
     async getSurfaces() {
       try {
-        return await invoke<Perch[]>("get_surfaces");
+        return await invoke<Places>("get_surfaces");
       } catch {
-        return [];
+        return { perches: [], hideouts: [] };
       }
     },
     onSurfaces(callback) {
-      void listen<Perch[]>("surfaces", (event) => callback(event.payload));
+      void listen<Places>("surfaces", (event) => callback(event.payload));
     },
   };
 }
 
 /** A made-up window for `?demo=perch` in a browser tab: its top edge is 300 px above the floor. */
 const demoPerch: Perch = { id: 1, left: 300, right: 900, y: 300, visible: [[300, 900]] };
+
+const demoBox = { left: 320, top: 140, right: 820, bottom: 560 };
+const demoHideouts: Hideout[] = (["left", "right"] as const).map((side) => {
+  const top = window.innerHeight - 48 - demoBox.top;
+  return {
+    id: 1,
+    side,
+    x: demoBox[side],
+    top,
+    open: [[top - (demoBox.bottom - demoBox.top), top]],
+    covers: [[demoBox.left, demoBox.top, demoBox.right, demoBox.bottom]],
+  };
+});
+
+/** Something to hide behind, under the page's own drawing. */
+function demoWindow(): void {
+  const { left, top, right, bottom } = demoBox;
+  const box = document.createElement("div");
+  box.style.cssText = `position:fixed;left:${left}px;top:${top}px;width:${right - left}px;height:${bottom - top}px;background:#e8ecf4;z-index:-1`;
+  document.body.append(box);
+}
 
 function createBrowserHost(): Host {
   const params = new URLSearchParams(window.location.search);
@@ -322,6 +350,7 @@ function createBrowserHost(): Host {
     clipFailed() {},
     // A browser tab has no engine. `?walk=1` plays a back-and-forth walk so the animation can be looked at;
     // `?demo=rest|sleep|react-<kind>` shows her resting or reacting (the reaction is frozen part-way through);
+    // `?demo=behind|behindRight|seek|seekRight` puts her behind a window (drawn by the page).
     // `?demo=hide|peek` (left edge) or `?demo=hideRight|peekRight` shows her hiding; without any of these she just
     // stands at the right-hand end of the floor.
     async engineAttach(floor) {
@@ -337,6 +366,9 @@ function createBrowserHost(): Host {
         directive = { type: "react", x: floor.maxX, kind: demo.slice(6), startMs: 0, durationMs: 1_000_000 };
       } else if (demo === "perch") {
         directive = { type: "perch", windowId: demoPerch.id, relX: 300, x: demoPerch.left + 300, y: demoPerch.y };
+      } else if (demo?.startsWith("behind") || demo?.startsWith("seek")) {
+        const at = demoHideouts[demo.endsWith("Right") ? 1 : 0]!;
+        directive = { type: "behind", windowId: at.id, side: at.side, x: at.x, y: 60, belowTop: at.top - 60, head: 280, seek: demo.startsWith("seek") };
       } else if (demo && demo !== "say") {
         const side = demo.endsWith("Right") ? "right" : "left";
         const sign = side === "left" ? -1 : 1;
@@ -368,7 +400,9 @@ function createBrowserHost(): Host {
     },
     bodyEvent() {},
     async getSurfaces() {
-      return params.get("demo") === "perch" ? [demoPerch] : [];
+      const demo = params.get("demo") ?? "";
+      if (demo.startsWith("behind") || demo.startsWith("seek")) demoWindow();
+      return { perches: demo === "perch" ? [demoPerch] : [], hideouts: demoHideouts };
     },
     onSurfaces() {},
   };

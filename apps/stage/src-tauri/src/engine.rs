@@ -6,13 +6,15 @@
 //! deadline", so it wakes up exactly when something changes or when the Stage asks for something.
 
 use crate::helper::{Helper, HelperOp, HelperView, News, Next, Service};
+use crate::perception::Places;
 use crate::plans::{self, PlanOp, PlansView};
 use brain::life::{self, Loaded};
-use brain::{ActivitiesProfile, BodyView, Brain, Event, Floor, Perch};
+use brain::{ActivitiesProfile, BodyView, Brain, Event, Floor, Side};
 use heart::{Doing, Heart, Lines};
 use memory::Memory;
 use memory::vault::KeyKeeper;
 use planner::loose::{INSTRUCTIONS, Reading, needs_help, read_answer};
+use planner::quick::Hide;
 use planner::{Kind, TimeZone};
 use provider::ai::{Ai, Begin, Skip};
 use provider::budget::{Budget, BudgetConfig, Status};
@@ -44,14 +46,28 @@ const ACTIVITIES_JSON: &str = include_str!("../../../../characters/koharu/profil
 pub enum BodyEvent {
     /// The user picked her up (pressed on her and moved far enough to count as a drag).
     Grab { x: f64 },
-    /// The user let go.
-    Drop { x: f64, y: f64 },
+    /// The user let go, maybe at the side of a window.
+    Drop {
+        x: f64,
+        y: f64,
+        #[serde(default)]
+        behind: Option<Behind>,
+    },
     /// A press on her that did not turn into a drag.
     Poke,
     /// The user stroked her head (detected by the Stage).
     Pat,
     /// The pointer came within peeking distance of her (or left it again).
     PointerNear { near: bool },
+}
+
+/// The side of a window she was let go at, and how far her head is above her feet.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Behind {
+    window_id: u64,
+    side: Side,
+    head: f64,
 }
 
 /// Her words for something that is due, and how hard she knocks.
@@ -87,11 +103,34 @@ const ENTRANCE: Duration = Duration::from_millis(1100);
 /// Without input for this long, late at night, she may nod off.
 const DOZE_AFTER_MS: u64 = 2 * 60_000;
 
+/// Nobody at the PC for this long: she goes behind a window, to look out when they are back.
+const HIDE_AFTER_MS: u64 = 10 * 60_000;
+/// Then she looks out for this long before she goes back to her place.
+const PEEK_FOR: Duration = Duration::from_secs(7);
+/// How long the user gets to read that she is off to hide.
+const COUNT_DOWN: Duration = Duration::from_millis(3200);
+/// How long she waits to be found before she gives a hint, and another.
+const HINT_EVERY: Duration = Duration::from_secs(30);
+
+/// Her hiding behind windows, as far as it is not her body's business.
+#[derive(Default)]
+struct Hiding {
+    /// Where to go back to, when she went by herself.
+    home: Option<(f64, f64)>,
+    /// Somebody is back: until when she looks out.
+    until: Option<Instant>,
+    /// She tried to since the user left.
+    tried: bool,
+    hint_at: Option<Instant>,
+    /// Hide and seek: she has said so, and goes at this moment. Her words would give her away.
+    seek_at: Option<Instant>,
+}
+
 /// What the rest of the app can ask the engine to do.
 enum Command {
     Body(BodyEvent),
     /// The window edges she could sit on changed.
-    Surfaces(Vec<Perch>),
+    Surfaces(Places),
     /// The program is quitting: save her life now, then answer.
     Shutdown {
         reply: Sender<()>,
@@ -157,8 +196,8 @@ pub struct EngineHandle {
 
 impl EngineHandle {
     /// Passes on the current window edges. Does not wait.
-    pub fn set_surfaces(&self, perches: Vec<Perch>) {
-        let _ = self.commands.send(Command::Surfaces(perches));
+    pub fn set_surfaces(&self, places: Places) {
+        let _ = self.commands.send(Command::Surfaces(places));
     }
 
     pub fn wants_fast_surfaces(&self) -> bool {
@@ -522,6 +561,18 @@ struct Services {
 }
 
 impl Services {
+    fn words(&mut self, key: &str) -> Option<String> {
+        self.heart.as_mut()?.words_for(key, unix_ms(), "")
+    }
+
+    /// `event`, with her words for `key`.
+    fn saying(&mut self, brain: &mut Brain, event: Event, key: &str) -> Event {
+        match self.words(key) {
+            Some(line) => brain.saying(event, &line),
+            None => event,
+        }
+    }
+
     /// Reads her side of the friendship, if that has not been done and can be now.
     fn open_heart(&mut self) {
         if self.heart.is_some() || self.memory.is_locked() {
@@ -589,6 +640,11 @@ pub fn temperament(settings: &Settings) -> &'static str {
         .into_iter()
         .find(|t| *t == settings.temperament)
         .unwrap_or(heart::TEMPERAMENTS[0])
+}
+
+/// How far her head is above her feet, in Stage pixels (`PX_PER_METER` in stage.ts).
+fn head_px(app: &AppHandle) -> f64 {
+    1.4 * 200.0 * crate::saved_settings(app).size()
 }
 
 fn is_fullscreen(app: &AppHandle) -> bool {
@@ -1089,6 +1145,7 @@ fn run(
     let mut doing = Doing::default();
     let mut front_seen = false;
     let mut presence = Presence::default();
+    let mut hiding = Hiding::default();
     services.memory.set_enabled(services.remember_setting());
     services.memory.sweep(unix_ms());
     after_memory_change(brain, &services.memory, unix_ms());
@@ -1119,6 +1176,15 @@ fn run(
         if due_waits {
             wait = wait.min(Duration::from_secs(1));
         }
+        for at in [hiding.until, hiding.hint_at, hiding.seek_at]
+            .into_iter()
+            .flatten()
+        {
+            wait = wait.min(at.saturating_duration_since(Instant::now()));
+        }
+        if hiding.home.is_some() && hiding.until.is_none() {
+            wait = wait.min(Duration::from_secs(2));
+        }
         let command = match inbox.recv_timeout(wait) {
             Ok(command) => Some(command),
             Err(RecvTimeoutError::Timeout) => None,
@@ -1131,7 +1197,11 @@ fn run(
         }
 
         // Whatever woke us, first catch up to the present and tell the Stage what she started doing meanwhile.
-        for event in brain.advance_to(now_ms()) {
+        let sought = brain.is_seeking();
+        for mut event in brain.advance_to(now_ms()) {
+            if sought && !brain.is_seeking() {
+                event = services.saying(brain, event, "hide.lost");
+            }
             if crate::logging() {
                 eprintln!(
                     "[engine] {} -> {:?}{}",
@@ -1142,6 +1212,47 @@ fn run(
             }
             // With no Stage window this goes nowhere, which is fine: the next attach reports the current state.
             let _ = announce(app, event);
+        }
+
+        if hiding.seek_at.is_some_and(|at| at <= Instant::now()) {
+            hiding.seek_at = None;
+            // Not out of the user's hand. The window may also be gone by now.
+            if !brain.is_held()
+                && let Some(event) = brain.hide_behind(now_ms(), head_px(app), true)
+            {
+                hiding.hint_at = Some(Instant::now() + HINT_EVERY);
+                if crate::logging() {
+                    eprintln!("[engine] hiding: {:?}", event.directive);
+                }
+                let _ = announce(app, event);
+            }
+        }
+        if !brain.is_seeking() {
+            hiding.hint_at = None;
+        } else if hiding.hint_at.is_some_and(|at| at <= Instant::now()) {
+            hiding.hint_at = Some(Instant::now() + HINT_EVERY);
+            if let Some(line) = services.words("hide.hint") {
+                let _ = announce(app, brain.announce(now_ms(), &line));
+            }
+        }
+        if hiding.home.is_some() && !brain.is_behind() {
+            // She was moved, or her window was closed.
+            hiding.home = None;
+            hiding.until = None;
+        }
+        if let Some((x, y)) = hiding.home {
+            if hiding.until.is_none() && platform_win::idle::input_idle_ms() < 3000 {
+                if crate::logging() {
+                    eprintln!("[engine] they are back: looking out");
+                }
+                hiding.until = Some(Instant::now() + PEEK_FOR);
+                // Her greeting, now rather than at the next look.
+                next_heart = Instant::now();
+            } else if hiding.until.is_some_and(|until| until <= Instant::now()) {
+                hiding.home = None;
+                hiding.until = None;
+                let _ = announce(app, brain.return_to(now_ms(), x, y));
+            }
         }
 
         // Reminders that have come due, or that came due during a full-screen app that is now closed. Not before she
@@ -1242,6 +1353,10 @@ fn run(
                     birthday: facts.get("birthday").map(String::as_str),
                 });
                 let late = notices && (0..5).contains(&heart.hour(unix_ms()));
+                let line = line.or_else(|| {
+                    let peeks = hiding.until.is_some() && heart.speaks_first();
+                    peeks.then(|| heart.words_for("hide.peek", unix_ms(), ""))?
+                });
                 if changed {
                     services.save_heart();
                 }
@@ -1250,6 +1365,26 @@ fn run(
                         eprintln!("[engine] of her own accord: {line}");
                     }
                     let _ = announce(app, brain.announce(now_ms(), &line));
+                }
+                if idle_ms < HIDE_AFTER_MS {
+                    hiding.tried = false;
+                } else if notices
+                    && !hiding.tried
+                    && !late
+                    && matches!(doing, Doing::Work | Doing::Other)
+                    && brain.activity_id() == "placed"
+                    && !services.plans.is_ringing()
+                    && !is_fullscreen(app)
+                {
+                    hiding.tried = true;
+                    let home = brain.spot();
+                    if let Some(event) = brain.hide_behind(now_ms(), head_px(app), false) {
+                        if crate::logging() {
+                            eprintln!("[engine] nobody here: {:?}", event.directive);
+                        }
+                        hiding.home = Some(home);
+                        let _ = announce(app, event);
+                    }
                 }
                 let seen = Presence {
                     doing,
@@ -1283,9 +1418,12 @@ fn run(
         }
         if let Some(Command::Body(body)) = command {
             let now = now_ms();
+            let sought = brain.is_seeking();
             let event = match body {
                 BodyEvent::Grab { x } => Some(brain.grab(now, x)),
-                BodyEvent::Drop { x, y } => Some(brain.drop_at(now, x, y)),
+                BodyEvent::Drop { x, y, behind } => behind
+                    .and_then(|b| brain.tuck(now, b.window_id, b.side, y, b.head))
+                    .or_else(|| Some(brain.drop_at(now, x, y))),
                 BodyEvent::Poke => brain.poke(now),
                 BodyEvent::Pat => brain.pat(now),
                 BodyEvent::PointerNear { near } => brain.pointer_near(now, near),
@@ -1294,7 +1432,10 @@ fn run(
             if matches!(body, BodyEvent::Drop { .. }) {
                 save_life(brain, &persist);
             }
-            if let Some(event) = event {
+            if let Some(mut event) = event {
+                if sought && !brain.is_seeking() {
+                    event = services.saying(brain, event, "hide.found");
+                }
                 if crate::logging() {
                     eprintln!(
                         "[engine] {body:?}: {} -> {:?}{}",
@@ -1309,6 +1450,37 @@ fn run(
             let now = now_ms();
             if let Some(heart) = &mut services.heart {
                 heart.talked(unix_ms());
+            }
+            if let Some(what) = planner::quick::hide(&text) {
+                let (event, key) = match what {
+                    Hide::Out => (brain.come_out(now), "hide.out"),
+                    _ if !brain.can_hide(head_px(app)) => (None, "hide.none"),
+                    Hide::Behind => (brain.hide_behind(now, head_px(app), false), "hide.go"),
+                    Hide::Seek => (None, "hide.seek"),
+                };
+                // "Come out" when she is not hiding is ordinary talk.
+                if what != Hide::Out || event.is_some() || hiding.seek_at.is_some() {
+                    // Asked for, so it is not her own idea to undo.
+                    hiding = Hiding {
+                        tried: hiding.tried,
+                        seek_at: (key == "hide.seek").then(|| Instant::now() + COUNT_DOWN),
+                        ..Hiding::default()
+                    };
+                    let line = services.words(key).unwrap_or_else(|| "Okay.".into());
+                    let event = match event {
+                        Some(event) => brain.saying(event, &line),
+                        None => brain.announce(now, &line),
+                    };
+                    if crate::logging() {
+                        eprintln!(
+                            "[engine] {text:?}: {:?}{}",
+                            event.directive,
+                            say_for_log(&event)
+                        );
+                    }
+                    let _ = announce(app, event);
+                    continue;
+                }
             }
             // Reading a file, tidying, a routine, or several things at once.
             let service = ai.as_ref().map(|state| state.service.clone());
@@ -1654,8 +1826,15 @@ fn run(
                 },
             };
             let _ = reply.send(view);
-        } else if let Some(Command::Surfaces(perches)) = command {
-            for event in brain.set_surfaces(now_ms(), perches) {
+        } else if let Some(Command::Surfaces(places)) = command {
+            let sought = brain.is_seeking();
+            let mut events = brain.set_surfaces(now_ms(), places.perches);
+            events.extend(brain.set_hideouts(now_ms(), places.hideouts));
+            for mut event in events {
+                // Moving her window away is a way to find her.
+                if sought && !brain.is_seeking() {
+                    event = services.saying(brain, event, "hide.found");
+                }
                 if crate::logging() {
                     eprintln!(
                         "[engine] windows changed: {} -> {:?}",

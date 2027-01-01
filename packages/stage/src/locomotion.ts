@@ -23,6 +23,7 @@ export type Directive =
   | { type: "held"; x: number }
   | { type: "fall"; x: number; fromY: number; toY: number; gravityPxPerS2: number; startMs: number }
   | { type: "perch"; windowId: number; relX: number; x: number; y: number }
+  | { type: "behind"; windowId: number; side: Side; x: number; y: number; belowTop: number; head: number; seek: boolean }
   | { type: "hide"; side: Side; hiddenX: number; peekX: number; peeking: boolean; y?: number }
   | { type: "settle"; x: number; pose: SettlePose }
   | { type: "react"; x: number; kind: string; startMs: number; durationMs: number; y?: number };
@@ -45,7 +46,8 @@ export interface Perch {
 /** What the Stage tells the engine about the user's hands on her. */
 export type BodyEvent =
   | { type: "grab"; x: number }
-  | { type: "drop"; x: number; y: number }
+  /** `behind`: she was let go at the side of a window. `head` is how far her head is above her feet. */
+  | { type: "drop"; x: number; y: number; behind?: { windowId: number; side: Side; head: number } }
   | { type: "poke" }
   | { type: "pat" }
   | { type: "pointerNear"; near: boolean };
@@ -76,9 +78,11 @@ export interface Pose {
   /** -1 walking left, 1 walking right, 0 standing. While hiding: the way she faces (toward the screen). */
   direction: -1 | 0 | 1;
   /** `free`: on the floor; `held`: the user has her (the Stage places her); `falling`; `hidden`: at the screen edge. */
-  mode: "free" | "held" | "falling" | "hidden" | "perched";
+  mode: "free" | "held" | "falling" | "hidden" | "perched" | "behind";
   /** While perched: which window, and how far from its left edge she sits. */
   perch: { windowId: number; relX: number } | null;
+  /** Behind a window: which side, and how far under its top edge her feet are. */
+  behind: { windowId: number; side: Side; belowTop: number; seek: boolean } | null;
   /** Hidden and sliding out to look at the pointer. */
   peeking: boolean;
   /** Resting on the floor (sitting, or asleep), or null when on her feet. */
@@ -110,6 +114,7 @@ export function poseAt(directive: Directive, engineMs: number): Pose {
     mode: "free" as const,
     peeking: false,
     perch: null,
+    behind: null,
     settle: null as SettlePose | null,
     react: null as Pose["react"],
   };
@@ -141,6 +146,10 @@ export function poseAt(directive: Directive, engineMs: number): Pose {
       mode: "perched",
       perch: { windowId: directive.windowId, relX: directive.relX },
     };
+  }
+  if (directive.type === "behind") {
+    const { windowId, side, belowTop, seek } = directive;
+    return { ...base, x: directive.x, y: directive.y, mode: "behind", behind: { windowId, side, belowTop, seek } };
   }
   if (directive.type === "hide") {
     return {

@@ -59,6 +59,9 @@ Reading documents and copied text, several things at once, routines, tidying fol
 ## M11. The installer
 Built, with a workflow that makes draft releases; see `m11-installer.md`. **Next:** the first release, tried on a real PC.
 
+## M12. Behind your windows
+Built; see `m12-behind-windows.md`.
+
 ## Animation clips wanted
 The owner is making these. Humanoid VRMA, in place (no root motion). Any can be missing, and a slot can have several
 (`dance.a`, `dance.b`). Only names in `m1e-animation-clips.md` play today.

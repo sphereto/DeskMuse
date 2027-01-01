@@ -49,7 +49,7 @@ pub enum Volume {
 }
 
 const HELP: &str = "I can open apps and sites, set timers, reminders and alarms, keep your list, check the weather, \
-do sums, search the web, read a file you drop on me and tidy your downloads.";
+do sums, search the web, read a file you drop on me, tidy your downloads and play hide and seek.";
 
 /// A web address that is only a name, such as "docs.example.com". Never a path or a file, and only the common endings, so
 /// that "notes.txt" is not taken for one.
@@ -110,6 +110,56 @@ pub fn tidy(text: &str) -> String {
     }
     s = s.strip_suffix(" please").unwrap_or(s);
     s.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Going behind a window, and coming out again.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Hide {
+    Behind,
+    /// Hide and seek.
+    Seek,
+    Out,
+}
+
+pub fn hide(text: &str) -> Option<Hide> {
+    let s = tidy(text).replace("hide-and-seek", "hide and seek");
+    let mut s = s.as_str();
+    for lead in [
+        "let's ",
+        "lets ",
+        "let us ",
+        "do you want to ",
+        "wanna ",
+        "i want to ",
+        "go and ",
+        "go ",
+    ] {
+        s = s.strip_prefix(lead).unwrap_or(s);
+    }
+    match s {
+        "hide"
+        | "hide behind a window"
+        | "hide behind the window"
+        | "hide behind my window"
+        | "hide behind this window"
+        | "behind the window"
+        | "peek"
+        | "peek out"
+        | "peek at me" => Some(Hide::Behind),
+        "hide and seek"
+        | "play hide and seek"
+        | "play hide and seek with me"
+        | "play a game of hide and seek"
+        | "play kakurenbo"
+        | "kakurenbo" => Some(Hide::Seek),
+        "come out"
+        | "come out of there"
+        | "come out come out wherever you are"
+        | "come back out"
+        | "stop hiding"
+        | "i give up" => Some(Hide::Out),
+        _ => None,
+    }
 }
 
 pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Quick> {
@@ -397,6 +447,22 @@ pub fn find_app<'a>(wanted: &str, names: impl IntoIterator<Item = &'a str>) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hiding() {
+        assert_eq!(hide("Hide!"), Some(Hide::Behind));
+        assert_eq!(hide("go hide behind the window"), Some(Hide::Behind));
+        assert_eq!(hide("Let's play hide-and-seek."), Some(Hide::Seek));
+        assert_eq!(hide("come out, come out wherever you are"), Some(Hide::Out));
+        for other in [
+            "hide my files",
+            "did you ever play hide and seek",
+            "come out with it",
+            "hideous",
+        ] {
+            assert_eq!(hide(other), None, "{other}");
+        }
+    }
 
     fn say(text: &str) -> Option<String> {
         match parse(text, 0, &TimeZone::UTC)? {

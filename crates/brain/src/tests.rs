@@ -2346,3 +2346,169 @@ fn mood_tags_reach_the_dialogue_and_nothing_else() {
         "Hi you. [1]"
     );
 }
+
+// ----- behind a window -----
+
+mod behind_tests {
+    use super::*;
+    use crate::behind::{Hideout, hideouts as compute};
+    use crate::surfaces::WindowRect;
+
+    const HEAD: f64 = 280.0;
+
+    fn win(id: u64, [left, top, right, bottom]: [f64; 4]) -> WindowRect {
+        WindowRect {
+            id,
+            left,
+            top,
+            right,
+            bottom,
+            has_title_bar: true,
+        }
+    }
+
+    /// A 1600 x 900 Stage whose floor line is at 852.
+    fn hideouts(windows: &[WindowRect]) -> Vec<Hideout> {
+        compute(windows, 1600.0, 900.0, 48.0)
+    }
+
+    const WINDOW: [f64; 4] = [500.0, 200.0, 1100.0, 800.0];
+
+    /// The program's usual way: she stays where she is put.
+    fn brain(windows: &[WindowRect]) -> Brain {
+        let (sim, acts) = profiles();
+        let (mut brain, _) = Brain::new(sim, acts, 5, Floor::new(170.0, 1430.0));
+        brain.set_mode(10, false, false);
+        brain.set_hideouts(20, hideouts(windows));
+        brain
+    }
+
+    #[test]
+    fn a_window_has_two_sides_and_a_maximized_one_none() {
+        let found = hideouts(&[win(1, WINDOW)]);
+        assert_eq!(found.len(), 2);
+        assert_eq!((found[0].side, found[0].x), (Side::Left, 500.0));
+        assert_eq!((found[1].side, found[1].x), (Side::Right, 1100.0));
+        assert_eq!(found[0].top, 652.0);
+        assert_eq!(found[0].open, vec![[52.0, 652.0]]);
+        assert_eq!(found[0].covers, vec![WINDOW]);
+        assert!(found[0].holds(400.0) && !found[0].holds(640.0) && !found[0].holds(60.0));
+
+        assert!(hideouts(&[win(1, [0.0, 0.0, 1600.0, 860.0])]).is_empty());
+        assert!(hideouts(&[win(1, [500.0, 200.0, 620.0, 800.0])]).is_empty());
+    }
+
+    #[test]
+    fn a_window_in_front_covers_part_of_a_side_or_all_of_it() {
+        let found = hideouts(&[win(2, [300.0, 400.0, 700.0, 600.0]), win(1, WINDOW)]);
+        let left = found
+            .iter()
+            .find(|h| h.id == 1 && h.side == Side::Left)
+            .unwrap();
+        assert_eq!(left.open, vec![[52.0, 252.0], [452.0, 652.0]]);
+        assert_eq!(left.covers.len(), 2, "both windows hide her");
+        assert!(!left.holds(350.0));
+
+        let over = [0.0, 0.0, 1600.0, 860.0];
+        assert!(hideouts(&[win(2, over), win(1, WINDOW)]).is_empty());
+    }
+
+    #[test]
+    fn let_go_at_a_side_she_stays_behind_it_and_goes_with_it() {
+        let mut b = brain(&[win(1, WINDOW)]);
+        b.grab(100, 520.0);
+        let e = b.tuck(200, 1, Side::Left, 100.0, HEAD).unwrap();
+        assert_eq!(e.activity, "behind");
+        assert!(b.wants_fast_surfaces());
+        assert_eq!(b.next_deadline_ms(), u64::MAX);
+
+        let moved = [700.0, 250.0, 1300.0, 850.0];
+        assert!(b.set_hideouts(300, hideouts(&[win(1, moved)])).is_empty());
+        assert_eq!(b.spot(), (700.0, 50.0));
+
+        // A snapshot keeps her there.
+        let (sim, acts) = profiles();
+        let again = Brain::restore(sim, acts, b.snapshot()).unwrap();
+        assert!(again.is_behind());
+    }
+
+    #[test]
+    fn she_steps_out_when_the_window_goes_or_something_covers_her() {
+        let over = [0.0, 0.0, 1600.0, 860.0];
+        for after in [vec![], vec![win(2, over), win(1, WINDOW)]] {
+            let mut b = brain(&[win(1, WINDOW)]);
+            b.tuck(200, 1, Side::Right, 100.0, HEAD).unwrap();
+            let events = b.set_hideouts(300, hideouts(&after));
+            assert_eq!(events.len(), 1);
+            assert_eq!(events[0].activity, "placed");
+            let (x, y) = b.spot();
+            assert!(x > 1100.0 && x < 1250.0, "beside where the window was: {x}");
+            assert_eq!(y, 100.0);
+        }
+    }
+
+    #[test]
+    fn there_has_to_be_room_for_her_head() {
+        let mut b = brain(&[win(1, WINDOW)]);
+        assert!(b.tuck(200, 1, Side::Left, 500.0, HEAD).is_none());
+        assert!(b.tuck(200, 9, Side::Left, 100.0, HEAD).is_none());
+        assert!(!b.is_behind());
+    }
+
+    #[test]
+    fn asked_to_hide_she_takes_the_nearest_side() {
+        let mut b = brain(&[win(1, [300.0, 200.0, 700.0, 800.0])]);
+        b.drop_at(100, 800.0, 0.0);
+        b.hide_behind(200, HEAD, false).unwrap();
+        assert!(matches!(
+            b.view().directive,
+            Directive::Behind {
+                side: Side::Right,
+                seek: false,
+                ..
+            }
+        ));
+        assert!(b.come_out(300).is_some());
+        assert!(b.come_out(400).is_none());
+
+        assert!(brain(&[]).hide_behind(200, HEAD, true).is_none());
+    }
+
+    #[test]
+    fn hide_and_seek_ends_when_she_is_poked_or_nobody_finds_her() {
+        let windows = [win(1, WINDOW), win(2, [100.0, 300.0, 400.0, 480.0])];
+        for start in 200..260 {
+            let mut b = brain(&windows);
+            b.advance_to(start);
+            b.hide_behind(start, HEAD, true).unwrap();
+            assert!(b.is_seeking());
+            // Wherever she went, the next look at the same windows leaves her there.
+            assert!(b.set_hideouts(start + 1, hideouts(&windows)).is_empty());
+            assert!(b.pat(start + 2).is_none());
+            if start % 2 == 0 {
+                assert!(b.poke(start + 3).is_some());
+            } else {
+                assert_eq!(b.advance_to(start + 200_000).len(), 1);
+            }
+            assert!(!b.is_behind());
+        }
+    }
+
+    #[test]
+    fn with_gravity_she_falls_when_she_comes_out() {
+        let mut b = brain(&[win(1, WINDOW)]);
+        b.set_mode(100, false, true);
+        b.tuck(200, 1, Side::Left, 200.0, HEAD).unwrap();
+        assert_eq!(b.poke(300).unwrap().activity, "falling");
+    }
+
+    #[test]
+    fn what_the_stage_is_told() {
+        let mut b = brain(&[win(1, WINDOW)]);
+        let e = b.tuck(200, 1, Side::Left, 100.0, HEAD).unwrap();
+        assert_eq!(
+            serde_json::to_string(&e.directive).unwrap(),
+            r#"{"type":"behind","windowId":1,"side":"left","x":500.0,"y":100.0,"belowTop":552.0,"head":280.0,"seek":false}"#
+        );
+    }
+}

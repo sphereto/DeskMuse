@@ -4,8 +4,10 @@ import { DueCard, MuteSign } from "./cards";
 import { closeUp, Loom, vanishScale, type KnockClip, type LoomFrame } from "./loom";
 import { TARGET_HEIGHT_M, type Character } from "./character";
 import { capsulesFromSegments, shapesChanged, type Shape } from "./hitmap";
-import type { Host } from "./host";
+import type { Host, Places } from "./host";
 import { BlinkScheduler, Smoothed, breathing, gazeToward } from "./motion";
+import { FOLD_S, hideoutAt, Hop, outward, Peeker, Snap, type Hideout } from "./peek";
+import { Occluder } from "./occluder";
 import { BodyClock, edgeInsets, floorFor, walkPhase, type Floor, type Perch, type Pose } from "./locomotion";
 import { PatDetector } from "./pat";
 import { DoubleClick } from "./click";
@@ -49,6 +51,10 @@ const FLOOR_MARGIN_PX = 48;
 const NEAR_PX = 450;
 /** The pointer counts as "on her head" inside this distance from the head bone, for patting. */
 const PAT_RADIUS_PX = 60;
+/** Coming out from behind a window, she is still covered by it for this long (seconds). */
+const LEAVE_S = 0.45;
+/** Further than this she does not slide there but folds up and appears there. */
+const HOP_PX = 260;
 /** How often the hit-map may be republished (milliseconds). */
 const HIT_PUBLISH_MS = 33;
 
@@ -61,6 +67,8 @@ interface Placement {
   held: boolean;
   /** Sitting on a window edge. */
   perched: boolean;
+  /** Behind a window: how far she leans, positive to the right. */
+  lean?: number;
 }
 
 export interface StageOptions {
@@ -107,6 +115,25 @@ export class Stage {
   private floorMargin = FLOOR_MARGIN_PX;
   /** Window edges as last reported, and the smoothed 0..1 "sitting" amount. */
   private surfaces: Perch[] = [];
+  private hideouts: Hideout[] = [];
+  private readonly occluder = new Occluder(this.scene);
+  private readonly snap = new Snap();
+  private readonly peeker = new Peeker();
+  private readonly hop = new Hop<Placement>();
+  /** Held at the side of a window: let go here and she stays behind it. */
+  private snapped: Hideout | null = null;
+  /** The side she is behind, or has just come out from (then for `leaving` more seconds). */
+  private tucked: Hideout | null = null;
+  private leaving = 0;
+  private wasBehind = false;
+  /** Coming out, she starts from where she was leaning. */
+  private readonly slip = new Smoothed();
+  private readonly lean = new Smoothed();
+  private peekMoves = false;
+  private hopped = false;
+  /** Where she was drawn last, when not held. */
+  private last: Placement | null = null;
+  private covers: Hideout["covers"] = [];
   private readonly sit = new Smoothed();
   /** Sitting on the floor to rest, and the extra fold-forward of sleeping (both eased 0..1). */
   private readonly floorSit = new Smoothed();
@@ -216,7 +243,7 @@ export class Stage {
       }
     });
     if (options.floorMarginPx) this.floorMargin = options.floorMarginPx;
-    options.host.onSurfaces((perches) => (this.surfaces = perches));
+    options.host.onSurfaces((places) => this.setPlaces(places));
     const squeeze = new Squeeze({
       run: (id, level) => options.host.squeeze(id, level),
       show: (id) => options.host.showCopy(id),
@@ -290,9 +317,14 @@ export class Stage {
   }
 
   /** Folding up into nothing, unfolding again, and the glass shaking under her knuckles: done to the finished picture. */
-  private bend(frame: LoomFrame, character: Character): void {
+  private bend(frame: LoomFrame, character: Character, folded: number): void {
     const style = this.options.canvas.style;
-    if (frame.phase === "vanish" || frame.phase === "back") {
+    if (folded > 0) {
+      const { x, y } = vanishScale(folded);
+      const feet = this.toScreen(character.root.position);
+      style.transformOrigin = `${feet.x}px ${feet.y - (TARGET_HEIGHT_M / 2) * this.pxPerMeter}px`;
+      style.transform = `scale(${x}, ${y})`;
+    } else if (frame.phase === "vanish" || frame.phase === "back") {
       const { x, y } = vanishScale(frame.phase === "vanish" ? frame.t : 1 - frame.t);
       const feet = this.toScreen(character.root.position);
       const middle = feet.y - (TARGET_HEIGHT_M / 2) * this.pxPerMeter;
@@ -383,7 +415,7 @@ export class Stage {
   /** Asks the engine where she is. Until it answers (or when there is no engine) she stands at the right end. */
   async attachToEngine(): Promise<void> {
     await this.windowSized;
-    this.surfaces = await this.options.host.getSurfaces();
+    this.setPlaces(await this.options.host.getSurfaces());
     const view = await this.options.host.engineAttach(this.floor);
     if (view) {
       this.body.attach(view, performance.now());
@@ -421,6 +453,57 @@ export class Stage {
     return { x: this.width / 2, y, walking: false, direction: 0, held: false, perched: false };
   }
 
+  private setPlaces({ perches, hideouts }: Places): void {
+    this.surfaces = perches;
+    this.hideouts = hideouts;
+  }
+
+  /** How far her head is above her feet when she stands, in px. */
+  private get headPx(): number {
+    return 1.4 * PX_PER_METER * this.size;
+  }
+
+  /** Behind a window she goes where its side goes, leaning out. */
+  private behindPlacement(pose: Pose, dt: number): Placement {
+    const behind = pose.behind!;
+    const at = this.hideouts.find((h) => h.id === behind.windowId && h.side === behind.side) ?? null;
+    const sign = outward(behind.side);
+    const x = at?.x ?? pose.x;
+    const y = at ? at.top - behind.belowTop : pose.y;
+    if (!this.wasBehind) {
+      const from = this.last;
+      const out = from ? ((from.x - x) * sign) / this.size : null;
+      const near = out !== null && Math.abs(out) < 130 && Math.abs(from!.y - y) < 20;
+      if (from && !near) this.hop.start(from, false);
+      this.peeker.start(near ? out : null);
+      // What she said before would hang right beside her.
+      if (behind.seek) this.dialogue.clear();
+    }
+    // Having folded up elsewhere, she comes up from behind the window.
+    if (this.hopped) this.peeker.start(null);
+    this.tucked = at;
+    const head = { x, y: this.height - this.floorMargin - y - this.headPx };
+    const close = !!this.cursor && Math.hypot(this.cursor.x - head.x, this.cursor.y - head.y) < 190 * this.size;
+    const attentive = close || this.mouth.speaking(performance.now()) || this.dialogue.busy;
+    const peek = this.peeker.update(dt, { attentive, seek: behind.seek });
+    this.peekMoves = peek.moving;
+    return { x: x + sign * peek.out * this.size, y, walking: false, direction: 0, held: false, perched: false, lean: sign * peek.lean };
+  }
+
+  /** What hides her this frame: the window she is behind, or is held at, or is just coming out from. */
+  private coversNow(behind: boolean, waiting: boolean, big: boolean, dt: number): Hideout["covers"] {
+    const held = this.drag?.active || waiting;
+    this.leaving = behind ? LEAVE_S : held ? 0 : Math.max(0, this.leaving - dt);
+    // She comes to the front to fill the screen, and to show a picture.
+    if (big || this.squeeze?.active) return [];
+    if (held) return this.snapped?.covers ?? [];
+    if (!behind && this.leaving > 0 && this.tucked) {
+      const { id, side } = this.tucked;
+      return this.hideouts.find((h) => h.id === id && h.side === side)?.covers ?? [];
+    }
+    return behind ? (this.tucked?.covers ?? []) : [];
+  }
+
   /** Where she is while the user holds her (or has just let go and the engine has not answered yet). */
   private heldPlacement(): Placement {
     return { x: this.heldAt.x, y: this.heldAt.y, walking: false, direction: 0, held: true, perched: false };
@@ -440,6 +523,7 @@ export class Stage {
     this.wasHidden = hidden;
     if (pose.mode === "held") return this.heldPlacement();
     this.heldAt = { x: pose.x, y: pose.y };
+    if (pose.mode === "behind") return this.behindPlacement(pose, dt);
     if (pose.mode === "perched" && pose.perch) {
       // Ride the window: its current left edge plus the distance she sits from it. The engine decides when she
       // falls off (window gone or covered); until then she simply goes where the window goes.
@@ -531,7 +615,13 @@ export class Stage {
     } catch {
       // Already released.
     }
-    if (drag.active) this.options.host.bodyEvent({ type: "drop", x: this.heldAt.x, y: this.heldAt.y });
+    if (drag.active) {
+      const at = this.snapped;
+      const behind = at ? { windowId: at.id, side: at.side, head: this.headPx } : undefined;
+      // For the moment until the engine answers, and as where she comes from.
+      this.last = this.heldPlacement();
+      this.options.host.bodyEvent({ type: "drop", x: this.heldAt.x, y: this.heldAt.y, behind });
+    }
     else if (this.clicks.click(e.timeStamp, e.clientX, e.clientY)) this.options.host.openChat();
     else this.options.host.bodyEvent({ type: "poke" });
   }
@@ -597,7 +687,33 @@ export class Stage {
     // the pointer decides. Hiding slides smoothly between "hidden" and "peeking".
     const pose = this.body.pose(now);
     const loom = this.loom.update(dt, this.placed && !this.drag && !this.squeeze?.active, this.knockClip(character));
-    const usual = this.drag?.active ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
+    const held = !!this.drag?.active;
+    const over = held ? hideoutAt(this.hideouts, this.heldAt.x, this.heldAt.y + this.headPx, this.size) : null;
+    // Let go, she stays as she was until the engine has answered.
+    if (held || pose?.mode !== "held") this.snapped = this.snap.update(dt, over);
+    let usual = held ? this.heldPlacement() : pose ? this.placementFrom(pose, dt) : null;
+    const behind = !held && pose?.mode === "behind";
+    // Back to her place from a window on the other side of the screen.
+    if (this.wasBehind && !behind && !held && usual && this.last) {
+      const slip = this.last.x - usual.x;
+      if (Math.abs(slip) > HOP_PX) {
+        this.hop.start(this.last, true);
+        this.leaving = FOLD_S;
+      } else this.slip.value = slip;
+    }
+    const slip = this.slip.step(0, dt, 9);
+    if (usual && !held && !behind) usual = { ...usual, x: usual.x + slip };
+    if (held || behind) this.slip.value = 0;
+    this.wasBehind = behind;
+    if (held || loom.phase !== "away") this.hop.stop();
+    const hop = this.hop.update(dt);
+    const hopping = hop.active && !hop.place;
+    if (hop.place) usual = hop.place;
+    else if (usual && !held) {
+      if (this.last && Math.abs(usual.x - this.last.x) > HOP_PX && this.hopped) this.jumped = true;
+      this.last = usual;
+    }
+    this.hopped = !!hop.place;
     if (loom.big !== this.big) this.setBig(loom.big);
     const placed = loom.big ? this.closePlacement(loom.up) : usual;
     this.dueCard.show(loom.phase === "rise" || loom.phase === "here" ? this.loom.due : null);
@@ -637,7 +753,9 @@ export class Stage {
         character.resetPhysics();
       }
     }
-    this.bend(loom, character);
+    this.covers = this.coversNow(behind && !hop.place, pose?.mode === "held", loom.big, dt);
+    this.occluder.show(this.covers, this.height, this.pxPerMeter);
+    this.bend(loom, character, hop.place || hopping ? hop.folded : 0);
     const blend = this.walkBlend.step(walking ? 1 : 0, dt, 8);
     const yaw = this.turn.step(direction * WALK_TURN, dt, 6);
     character.root.rotation.y = yaw;
@@ -684,7 +802,7 @@ export class Stage {
           perched: placed?.perched ?? false,
           knocking: loom.clip,
           settled,
-          otherPose: walking || pose?.mode === "hidden" || !this.placed || this.loom.active,
+          otherPose: walking || behind || pose?.mode === "hidden" || !this.placed || this.loom.active,
           tail,
           dancing: free && dancing,
           react: this.loom.active ? null : (pose?.react ?? null),
@@ -707,7 +825,7 @@ export class Stage {
       idle = gesturePose(slot, slot === "idle.look_around" ? 1.3 : IDLE_SECONDS[slot] / 2, 1);
     }
     // A gesture at a sleepy frame rate would look like a slide show.
-    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy || this.loom.active) fps = Math.max(fps, rates.IDLE);
+    if (this.idle.current || clips.length > 0 || dance || this.dialogue.busy || this.loom.active || hop.active || (behind && this.peekMoves)) fps = Math.max(fps, rates.IDLE);
 
     // Patting: the pointer rubbing over her head. Only while she is on her feet or sitting, and nobody holds her.
     const pattable = this.placed && !this.drag && !this.loom.active && (pose?.mode === "free" || pose?.mode === "perched");
@@ -737,9 +855,14 @@ export class Stage {
     if (this.drag?.active) this.squeeze?.close();
     const hold = this.squeeze?.update(dt, head, this.pxPerMeter, this.width);
     if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
-    const signing = this.muteSign.update(dt, this.placed && !this.drag && !this.loom.active && !this.squeeze?.active, head, this.pxPerMeter);
+    const signing = this.muteSign.update(dt, this.placed && !this.drag && !this.loom.active && !this.squeeze?.active && !behind, head, this.pxPerMeter);
     if (signing) fps = Math.max(fps, rates.IDLE);
     if (loom.big) idle = { ...idle, chestPitch: idle.chestPitch + 0.1, headRoll: idle.headRoll + 0.07 * Math.sin(time * 1.3), smile: 0.4 };
+    const lean = this.lean.step(loom.big ? 0 : (placed?.lean ?? 0), dt, 12);
+    if (Math.abs(lean) > 0.001) {
+      // Bent sideways at the waist, her head a little upright again.
+      idle = { ...idle, spineRoll: idle.spineRoll - lean, headRoll: idle.headRoll + lean * 0.35, smile: Math.max(idle.smile, 0.35) };
+    }
     character.update({
       hold: signing ?? hold,
       knock: loom.knock,
@@ -802,6 +925,9 @@ export class Stage {
       r: s.radius * this.pxPerMeter,
     }));
     this.shapes = capsulesFromSegments(segments);
+    for (const [left, top, right, bottom] of this.covers) {
+      this.shapes.push({ kind: "cut", x: left, y: top, w: right - left, h: bottom - top });
+    }
     const card = this.squeeze?.rect();
     if (card) this.shapes.push(card);
     const due = this.dueCard.rect();

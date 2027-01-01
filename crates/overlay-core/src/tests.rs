@@ -218,3 +218,31 @@ fn she_hides_under_fullscreen_apps_only() {
     assert!(!should_hide(ForegroundState::Normal));
     assert!(should_hide(ForegroundState::Fullscreen));
 }
+
+#[test]
+fn behind_a_window_only_what_shows_of_her_takes_clicks() {
+    let map = HitMap::new(vec![
+        Shape::Circle {
+            x: 100.0,
+            y: 100.0,
+            r: 40.0,
+        },
+        Shape::Rect {
+            x: 110.0,
+            y: 150.0,
+            w: 50.0,
+            h: 20.0,
+        },
+        Shape::Cut {
+            x: 100.0,
+            y: 0.0,
+            w: 500.0,
+            h: 400.0,
+        },
+    ]);
+    assert!(map.contains(80.0, 100.0), "the half that shows");
+    assert!(!map.contains(120.0, 100.0), "the half behind the window");
+    assert!(map.contains(120.0, 160.0), "a card is in front of it");
+    assert!(!map.contains(300.0, 300.0));
+    assert_eq!(map.distance(60.0, 100.0), 0.0);
+}

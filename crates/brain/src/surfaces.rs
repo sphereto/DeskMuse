@@ -98,7 +98,7 @@ pub fn perches(
 }
 
 /// `piece` with `cut` removed: zero, one or two pieces.
-fn subtract(piece: [f64; 2], cut: [f64; 2]) -> Vec<[f64; 2]> {
+pub(crate) fn subtract(piece: [f64; 2], cut: [f64; 2]) -> Vec<[f64; 2]> {
     let [a, b] = piece;
     let [c, d] = cut;
     if d <= a || c >= b {

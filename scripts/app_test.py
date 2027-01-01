@@ -144,6 +144,10 @@ def main():
         "say open notepad",
         "wait 5",
         # She fills the screen until it is ticked off.
+        "say hide",
+        "wait 4",
+        "say come out",
+        "wait 3",
         "say set a 5 second timer for tea",
         "wait 16",
         "answer",
@@ -176,6 +180,8 @@ def main():
         COMPANION_LOG="1",
         # Only used where there is no Windows clipboard.
         COMPANION_FAKE_CLIPBOARD="a copied line",
+        # Only used where there is no list of windows.
+        COMPANION_FAKE_WINDOWS="100,150,560,700",
         COMPANION_DATA_DIR=str(data),
         COMPANION_SCRIPT=str(out / "script.txt"),
         # Only in case this script dies: it closes the app itself, once the steps are done.
@@ -255,6 +261,9 @@ def main():
         ("she sorted them once allowed", "all tidy! i sorted 6 files" in low),
         ("she put them all back", "back where it was" in low and sorted(p.name for p in untidy.iterdir()) == sorted(loose)),
         ("without an AI she says so", "i need an ai for that" in low),
+        # On Windows there may be no window of a fitting size.
+        ("she hid behind a window when asked",
+         '"hide": behind' in low or (WINDOWS and "no window here i can hide behind" in low)),
         ("she can read the clipboard", '[selftest] copied: some("a copied line")' in low),
     ]
     if WINDOWS:
