@@ -12,6 +12,7 @@ import { BlinkScheduler, Smoothed, breathing, gazeToward } from "./motion";
 import { Mouth } from "./mouth";
 import { MoodFace, NEUTRAL, emoteFor } from "./reactions";
 import { knockAt, riseCurve } from "./loom";
+import { Words, type WordsPlace } from "./website-words";
 
 export type ViewName = "perch" | "stand" | "due" | "moods" | "behind" | "sleep";
 
@@ -53,6 +54,8 @@ interface View {
   name: ViewName;
   box: HTMLElement;
   canvas: HTMLCanvasElement;
+  /** Her 3D words, in the picture that has a `.stage` for them. */
+  words: Words | null;
   paint: CanvasRenderingContext2D;
   frame: Framing;
   seen: number;
@@ -76,18 +79,27 @@ export interface Koharu {
   stop(): void;
 }
 
-async function load(url: string): Promise<VrmCharacter> {
+async function load(url: string, loaded: (part: number) => void = () => {}): Promise<VrmCharacter> {
   const response = await fetch(url);
   if (!response.ok || !response.body) throw new Error(`${url}: ${response.status}`);
-  const file = response.body.pipeThrough(new DecompressionStream("gzip"));
+  const size = Number(response.headers.get("content-length")) || 1.7e6;
+  let got = 0;
+  const counted = new TransformStream<Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>>({
+    transform(chunk, out) {
+      got += chunk.byteLength;
+      loaded(Math.min(1, got / size));
+      out.enqueue(chunk);
+    },
+  });
+  const file = response.body.pipeThrough(counted).pipeThrough(new DecompressionStream("gzip"));
   return VrmCharacter.fromBuffer(await new Response(file).arrayBuffer());
 }
 
 /**
  * Brings her to life in every `[data-koharu]` box. Rejects when this computer has no graphics card to draw with
- * (unless `force`). `gaveUp` is called when she turns out to be too slow here.
+ * (unless `force`). `gaveUp` is called when she turns out to be too slow here, `loaded` with how much of her is there (0 to 1).
  */
-export async function start(model: string, options: { force?: boolean; gaveUp?: () => void } = {}): Promise<Koharu> {
+export async function start(model: string, options: { force?: boolean; gaveUp?: () => void; loaded?: (part: number) => void } = {}): Promise<Koharu> {
   const renderer = new THREE.WebGLRenderer({
     alpha: true,
     antialias: true,
@@ -101,15 +113,17 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
   key.position.set(-1.5, 3, 4);
   scene.add(key, new THREE.AmbientLight(0xffffff, 1.1)); // the same light as in the app (stage.ts)
   const camera = new THREE.OrthographicCamera(0, 1, 1, 0, -20, 20);
-  const her = await load(model);
+  const her = await load(model, options.loaded);
   scene.add(her.root);
 
   const views: View[] = [...document.querySelectorAll<HTMLElement>("[data-koharu]")].map((box) => {
     const canvas = document.createElement("canvas");
     canvas.setAttribute("aria-hidden", "true"); // the picture under it has the description
-    box.append(canvas);
     const name = box.dataset["koharu"] as ViewName;
-    return { name, box, canvas, paint: canvas.getContext("2d")!, frame: FRAMES[name], seen: 0 };
+    const stage = box.nextElementSibling?.matches(".stage") ? box.nextElementSibling : null;
+    (stage ?? box).append(canvas);
+    const words = stage ? new Words(scene, stage.parentElement!) : null;
+    return { name, box, canvas, words, paint: canvas.getContext("2d")!, frame: FRAMES[name], seen: 0 };
   });
 
   const yaw = new Smoothed();
@@ -130,6 +144,8 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
   let words: { mood: string | null; until: number } | null = null;
   let personality: { mood: string | null; dancing: boolean } = { mood: "happy", dancing: false };
   let hidden = false;
+  /** What she answered last. She says it when her picture comes into view. */
+  let answer: { text: string; mood: string | null; said: boolean } | null = null;
   let awakeUntil = 0;
   // The close-up: below the edge, on her way up, or here.
   let close: "below" | "up" | "here" | "down" = "below";
@@ -190,21 +206,26 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     const next = choose();
     if (!next) return; // the observer starts it again
     request = requestAnimationFrame(tick);
-    const busy = (pointer && now - pointer.at < ACTIVE_MS) || reaction || asked || close === "up" || close === "down";
+    const busy = (pointer && now - pointer.at < ACTIVE_MS) || reaction || asked || close === "up" || close === "down" || next.words?.moving;
     if (!busy && now - last < CALM_FRAME_MS) return;
     const dt = Math.min(0.1, Math.max(0, (now - last) / 1000));
     last = now;
     time += dt;
     const moved = next !== current;
     if (moved) {
+      if (current) leave(current);
       current = next;
       yaw.value = pitch.value = 0;
       reaction = asked = null;
       if (next.name === "due" && close === "here") close = "below";
       closeT = 0;
     }
+    if (next.words && answer && (!answer.said || (moved && !next.words.showing))) {
+      answer.said = true;
+      speak(next, answer.text, answer.mood);
+    }
     pose(next, dt, now, moved);
-    draw(next);
+    draw(next, dt);
     next.box.classList.add("live");
     // A fair trial: the first frames set everything up, so they do not count.
     if (!options.force && trial < TRIAL_FRAMES) {
@@ -293,7 +314,11 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     body = withDance(body, dance);
     if (lean) body = { ...body, spineRoll: body.spineRoll - lean, headRoll: body.headRoll + lean * 0.35, smile: Math.max(body.smile, 0.35) };
 
-    const look = gazeToward(head, pointer);
+    // Her eyes follow the pointer, or for a moment her own words as they drop.
+    const glance = view.words?.glance;
+    const dropped = glance && glance.weight > 0.3 ? { x: box.left + box.width / 2 + glance.x * pxPerMeter, y: box.bottom - (glance.y - frame.bottom) * pxPerMeter } : null;
+    const target = dropped ?? pointer;
+    const look = gazeToward(head, target);
     const free = (1 - slump) * (1 - body.attention);
     her.root.position.set(x + out, y + emote.bob, 0);
     her.root.rotation.y = dance?.limbs.turn ?? 0;
@@ -305,8 +330,8 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
       mouth: Math.max(mouth.open(now), body.mouth),
       breath: breathing(time),
       lookTarget: new THREE.Vector3(
-        pointer && !slump ? x + (pointer.x - head.x) / pxPerMeter : x,
-        y + 1.45 - (pointer && !slump ? (pointer.y - head.y) / pxPerMeter : 0),
+        target && !slump ? x + (target.x - head.x) / pxPerMeter : x,
+        y + 1.45 - (target && !slump ? (target.y - head.y) / pxPerMeter : 0),
         2.5,
       ),
       walk: { blend: 0, phase: 0 },
@@ -327,7 +352,37 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     }
   }
 
-  function draw({ canvas, paint, frame }: View): void {
+  function place(boxed: DOMRect, shown: DOMRect, canvas: HTMLCanvasElement): WordsPlace {
+    const list = canvas.closest("section")?.querySelector("[data-ledge]")?.getBoundingClientRect();
+    const beside = list && list.right > shown.left && list.top < shown.bottom;
+    return {
+      width: shown.width,
+      height: shown.height,
+      x: boxed.left + boxed.width / 2 - shown.left,
+      ground: Math.min(boxed.bottom, shown.bottom) - shown.top,
+      ledge: beside ? { left: list.left - shown.left, right: list.right - shown.left, top: list.top - shown.top } : null,
+    };
+  }
+
+  function speak(view: View, text: string, mood: string | null): void {
+    const now = performance.now();
+    const ms = Math.min(4500, 400 + text.length * 55);
+    // No sound here, so no loudness to follow: open and shut about as often as speaking does.
+    const levels = Array.from({ length: Math.round(ms / 60) }, (_, i) => (i % 3 === 2 ? 12 : 45 + ((i * 37) % 50)));
+    mouth.start(60, levels, now);
+    words = { mood, until: now + ms + 1200 };
+    view.words?.say(text, mood);
+  }
+
+  /** Her picture stands still from here on: without letters, and with the page's own text. */
+  function leave(view: View): void {
+    if (!view.words) return;
+    view.words.makeRoom(false);
+    draw(view, 0);
+  }
+
+  /** Without `dt` it is a still, and her words are left out of it. */
+  function draw({ box, canvas, paint, frame, words }: View, dt: number): void {
     const ratio = Math.min(devicePixelRatio, 2);
     const scale = Math.min(1, MAX_PIXELS / (Math.max(canvas.clientWidth, canvas.clientHeight) * ratio));
     const width = Math.round(canvas.clientWidth * ratio * scale);
@@ -339,13 +394,19 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     }
     const size = renderer.getSize(new THREE.Vector2());
     if (size.x !== width || size.y !== height) renderer.setSize(width, height, false);
-    const half = ((frame.height * width) / height) / 2;
-    camera.left = -half;
-    camera.right = half;
-    camera.bottom = frame.bottom;
-    camera.top = frame.bottom + frame.height;
+    // The canvas may reach past her box on every side; the box is what `frame` describes.
+    const boxed = box.getBoundingClientRect();
+    const shown = canvas.getBoundingClientRect();
+    const perPx = frame.height / boxed.height;
+    const middle = boxed.left + boxed.width / 2;
+    camera.left = (shown.left - middle) * perPx;
+    camera.right = (shown.right - middle) * perPx;
+    camera.bottom = frame.bottom + (boxed.bottom - shown.bottom) * perPx;
+    camera.top = frame.bottom + (boxed.bottom - shown.top) * perPx;
     camera.updateProjectionMatrix();
+    if (words && dt > 0) words.update(dt, camera, place(boxed, shown, canvas), her.segments());
     renderer.render(scene, camera);
+    if (words && dt > 0) words.render(renderer, camera);
     paint.clearRect(0, 0, width, height);
     paint.drawImage(renderer.domElement, 0, 0);
   }
@@ -361,6 +422,7 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     document.removeEventListener("pointerout", onLeave);
     document.removeEventListener("visibilitychange", wake);
     for (const view of views) {
+      view.words?.dispose();
       view.box.classList.remove("live");
       view.canvas.remove();
     }
@@ -377,13 +439,8 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
   wake();
   return {
     say(view, text, mood = null) {
-      if (view !== current?.name) return;
-      const now = performance.now();
-      const ms = Math.min(4500, 400 + text.length * 55);
-      // No sound here, so no loudness to follow: open and shut about as often as speaking does.
-      const levels = Array.from({ length: Math.round(ms / 60) }, (_, i) => (i % 3 === 2 ? 12 : 45 + ((i * 37) % 50)));
-      mouth.start(60, levels, now);
-      words = { mood, until: now + ms + 1200 };
+      if (views.some((v) => v.name === view && v.words)) answer = { text, mood, said: false };
+      else if (view === current?.name) speak(current, text, mood);
     },
     react(view, kind, ms = 1600) {
       if (view === current?.name) reaction = { kind, from: performance.now(), ms };
@@ -411,6 +468,8 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     },
     pause(value) {
       paused = value;
+      // Letters must not hang in the air: the page's own text takes over.
+      if (paused && current) leave(current);
       wake();
     },
     stop,

@@ -5,24 +5,41 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DeskMuse: a companion who lives on your Windows desktop</title>
 <meta name="description" content="Koharu sits on your windows, hides behind them, keeps your reminders and knocks on the screen when it's time. A desktop companion and assistant for Windows 10 and 11.">
-<link rel="canonical" href="https://deskmuse.pages.dev/">
+<link rel="canonical" href="https://getdeskmuse.pages.dev/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="DeskMuse: she lives on your desktop">
 <meta property="og:description" content="Koharu sits on your windows, keeps your reminders and knocks on the screen when it's time. For Windows 10 and 11.">
-<meta property="og:url" content="https://deskmuse.pages.dev/">
-<meta property="og:image" content="https://deskmuse.pages.dev/img/share.jpg">
+<meta property="og:url" content="https://getdeskmuse.pages.dev/">
+<meta property="og:image" content="https://getdeskmuse.pages.dev/img/share.jpg">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" content="#4f9cf5">
 <link rel="icon" href="img/icon.png">
 <link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="img/paper.webp" as="image" fetchpriority="high">
 <link rel="stylesheet" href="style.css">
 <script src="site.js" defer></script>
 </head>
 <body>
+<div class="loader" id="loader">
+  <div class="paper"></div>
+  <p class="word" id="word" aria-hidden="true">DeskMuse</p>
+  <p class="count" id="count" aria-hidden="true">0%</p>
+  <progress id="loaded" max="100" value="0" aria-label="Loading DeskMuse"></progress>
+</div>
 <a class="skip" href="#main">Skip to the page</a>
-<header class="top">
-  <a class="name" href="#main">DeskMuse</a>
-  <nav aria-label="Main"><a href="#ask">Ask her</a><a href="#lives">What she does</a><a href="#privacy">Privacy</a><a href="#questions">Questions</a><a href="https://github.com/sphereto/DeskMuse">GitHub</a></nav>
+<header class="top" id="top">
+  <a class="name" id="name" href="#top">DeskMuse</a>
+  <nav class="menu" id="menu" aria-label="Main">
+    <div class="scrim" id="scrim"></div>
+    <button class="burger" id="burger" aria-label="Menu" aria-expanded="false" aria-controls="menulist"><span></span><span></span></button>
+    <ul class="sheet" id="menulist">
+      <li><a href="#ask">Ask her</a></li>
+      <li><a href="#lives">What she does</a></li>
+      <li><a href="#privacy">Privacy</a></li>
+      <li><a href="#questions">Questions</a></li>
+      <li><a href="https://github.com/sphereto/DeskMuse">GitHub</a></li>
+    </ul>
+  </nav>
 </header>
 
 <main id="main">
@@ -60,13 +77,14 @@
     <div>
       <h2>Ask her something</h2>
       <p>Type it, or hold <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> and say it. Everyday things like these work without an AI account. Pick one:</p>
-      <div class="chips" id="chips"></div>
+      <div class="asks" id="asks" role="group" aria-label="Things to ask her" data-ledge></div>
       <p class="small">These are her real answers, recorded from the app.</p>
     </div>
     <div class="talk">
       <p class="you" id="you">what is 18 × 24?</p>
       <p class="reply" id="reply" aria-live="polite">That's 432.</p>
       <div class="koharu" data-koharu="stand"><img src="img/stand.webp" width="370" height="1094" alt="Koharu standing and listening" loading="lazy"></div>
+      <div class="stage" aria-hidden="true"></div>
     </div>
   </div>
 </section>
@@ -110,8 +128,10 @@
     <div>
       <h2>Five ways to be Koharu</h2>
       <p>Her personality changes what she says and how she takes a poke. You've been working for too long. She says:</p>
-      <div class="chips" id="moods"></div>
-      <p class="quote" id="mood" aria-live="polite">You've been at it for a good while. Stretch a little, and drink some water?</p>
+      <div class="persona" id="persona" data-mood="0">
+        <div class="segments" id="moods" role="group" aria-label="Her personality"><span class="marker" aria-hidden="true"></span></div>
+        <div class="quote" aria-live="polite"><p id="mood">You've been at it for a good while. Stretch a little, and drink some water?</p></div>
+      </div>
     </div>
     <div class="koharu" data-koharu="moods"><img src="img/dance.webp" width="365" height="975" alt="Koharu dancing" loading="lazy"></div>
   </div>
@@ -188,9 +208,31 @@
       </div>
     </div>
   </div>
-  <footer>
-    <p>Koharu's model: “FREE 3” by AnimeFreak, from <a href="https://hub.vroid.com/en/characters/1068688385771703078/models/6328890032716575923">VRoid Hub</a>. Fonts: Outfit, Manrope and Fredoka, SIL Open Font License.</p>
-    <p>This site has no cookies or trackers. It asks GitHub whether there is a download yet. <a href="https://github.com/sphereto/DeskMuse/issues">Report a problem</a></p>
+  <footer class="foot" id="foot">
+    <div class="riser"><div class="panel">
+      <div class="footgrid">
+        <div class="rise"><a class="big" href="#top">DeskMuse</a><p>A companion and an assistant, for Windows 10 and 11.</p></div>
+        <div class="rise"><p class="foothead">On this page</p><ul>
+          <li><a href="#ask">Ask her</a></li>
+          <li><a href="#lives">What she does</a></li>
+          <li><a href="#privacy">Privacy</a></li>
+          <li><a href="#questions">Questions</a></li>
+        </ul></div>
+        <div class="rise"><p class="foothead">The project</p><ul>
+          <li><a href="https://github.com/sphereto/DeskMuse">GitHub</a></li>
+          <li><a href="https://github.com/sphereto/DeskMuse/issues">Report a problem</a></li>
+        </ul></div>
+      </div>
+      <div class="footend">
+        <p>This site has no cookies or trackers. It asks GitHub whether there is a download yet.</p>
+        <button class="creditsbtn" id="creditsbtn" aria-expanded="false" aria-controls="credits">Credits</button>
+      </div>
+    </div></div>
+    <div class="credits" id="credits" role="group" aria-label="Credits">
+      <p class="foothead">Credits</p>
+      <p><b>Koharu's model</b><br>“FREE 3” by AnimeFreak, from <a href="https://hub.vroid.com/en/characters/1068688385771703078/models/6328890032716575923">VRoid Hub</a></p>
+      <p><b>Fonts</b><br>Outfit, Manrope and Fredoka, SIL Open Font License</p>
+    </div>
   </footer>
 </section>
 </main>

@@ -50,3 +50,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 koharu.bin is a smaller copy of "FREE 3" by AnimeFreak (VRoid Hub), made by scripts/web_model.py.
+
+Fredoka (the letters of her words)
+Copyright 2016 The Fredoka Project Authors. SIL Open Font License 1.1, in full in fonts/fredoka.LICENSE.txt.

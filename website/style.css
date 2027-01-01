@@ -1,10 +1,11 @@
 @font-face{font-family:Outfit;src:url(fonts/outfit.woff2) format("woff2");font-weight:100 900;font-display:swap}
 @font-face{font-family:Manrope;src:url(fonts/manrope.woff2) format("woff2");font-weight:200 800;font-display:swap}
 @font-face{font-family:Fredoka;src:url(fonts/fredoka.woff2) format("woff2");font-weight:600;font-display:swap}
-:root{color-scheme:light;--ink:#1b2044;--cream:#fff8ee;--rose:#b4446c;--pink:#ffc4de;--sky:#4f9cf5;--night:#141a40}
+:root{color-scheme:light;--ink:#1b2044;--cream:#fff8ee;--rose:#b4446c;--pink:#ffc4de;--sky:#4f9cf5;--night:#141a40;--out:cubic-bezier(.16,1,.3,1)}
 *{box-sizing:border-box;min-width:0}
 html{scroll-behavior:smooth}
-body{margin:0;background:var(--cream);color:var(--ink);font:17px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip}
+body{margin:0;background:var(--pink);color:var(--ink);font:17px/1.6 Manrope,system-ui,sans-serif;overflow-x:clip}
+main{background:var(--cream)}
 img{max-width:100%;height:auto;display:block}
 h1,h2{font-family:Outfit,system-ui,sans-serif;font-weight:400;line-height:1.05;letter-spacing:-.02em;margin:0 0 .45em;text-wrap:balance}
 h1{font-size:clamp(38px,5.4vw,68px)}
@@ -19,10 +20,31 @@ section{overflow-x:clip;padding:clamp(56px,8vw,112px) max(5vw,18px);position:rel
 :focus-visible{outline:3px solid var(--ink);outline-offset:3px;border-radius:8px}
 .skip{position:absolute;left:-999px}.skip:focus{left:16px;top:16px;background:#fff;padding:10px 16px;z-index:9}
 
-.top{position:absolute;inset:0 0 auto;z-index:3;display:flex;justify-content:space-between;align-items:center;gap:8px 24px;padding:18px max(5vw,18px)}
-.name{font:300 26px Outfit,system-ui,sans-serif;text-decoration:none}
-nav{display:flex;gap:4px 22px}
-nav a{font-weight:600;font-size:15px;text-decoration:none;padding:10px 0}nav a:hover{text-decoration:underline}
+/* The loading screen: white paper, the name and how far it is (site.js). It leaves by itself should site.js never come. */
+.loader{position:fixed;inset:0;z-index:20;display:grid;place-content:center;justify-items:center;overflow:hidden;touch-action:none;animation:away .4s 9s forwards}.loader.on{animation:none}
+@keyframes away{to{opacity:0;visibility:hidden}}
+.loading{overflow:hidden}.arriving .name{visibility:hidden}
+.paper{position:absolute;inset:0 0 -9vh;background:#fbfbfa url(img/paper.webp) 0 0/360px;border-radius:0 0 50% 50%/0 0 9vh 9vh;box-shadow:0 20px 60px #1b204430}
+.word{position:relative;margin:0;font:300 clamp(54px,11vw,128px)/1 Outfit,system-ui,sans-serif;letter-spacing:0;transform-origin:0 0;will-change:transform}
+.count{position:relative;margin:22px 0 0;font:400 20px/1 Outfit,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.loader progress{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+@media(scripting:none){.loader,.menu{display:none}}
+
+.top{position:absolute;inset:0 0 auto;z-index:6;display:flex;justify-content:space-between;align-items:center;gap:8px 24px;padding:18px max(5vw,18px)}
+.name{font:300 26px/1 Outfit,system-ui,sans-serif;text-decoration:none}
+/* The menu: it opens out of its button, and the links rise into it one after the other (--i). */
+.sheet{--i:0;position:absolute;top:12px;right:max(5vw - 10px,8px);width:min(400px,100% - 16px);list-style:none;margin:0;padding:84px 0 26px;background:var(--ink);border-radius:30px;box-shadow:0 30px 70px #1b204466;visibility:hidden;clip-path:circle(0 at calc(100% - 36px) 32px);transition:clip-path .5s cubic-bezier(.7,0,.3,1) .12s,visibility 0s .62s}
+.sheet li{overflow:hidden}.sheet li:nth-child(2){--i:1}.sheet li:nth-child(3){--i:2}.sheet li:nth-child(4){--i:3}.sheet li:nth-child(5){--i:4}
+.sheet a{display:block;padding:9px 28px;color:var(--cream);font:300 38px/1.15 Outfit,system-ui,sans-serif;letter-spacing:-.02em;text-decoration:none;transform:translateY(115%) rotate(5deg);transform-origin:0 100%;transition:transform .3s cubic-bezier(.7,0,.8,.4) calc((4 - var(--i))*.03s),opacity .25s,translate .35s var(--out)}
+.sheet:hover a{opacity:.55}.sheet a:hover{opacity:1;translate:10px 0}.sheet a:focus-visible{outline-color:var(--cream);outline-offset:-4px}
+.scrim{position:fixed;inset:0;background:#1b204466;visibility:hidden;opacity:0;transition:opacity .4s .1s,visibility 0s .5s}
+.burger{position:relative;z-index:1;display:block;width:52px;height:52px;padding:0;border:0;border-radius:50%;background:var(--cream);color:var(--ink);cursor:pointer;transition:scale .35s var(--out)}
+.burger:hover{scale:1.07}.burger:active{scale:.94}.burger:focus-visible{border-radius:50%}
+.burger span{position:absolute;left:15px;top:25px;width:22px;height:2px;border-radius:2px;background:currentColor;transform:translateY(-4px);transition:transform .45s var(--out)}.burger span+span{transform:translateY(4px)}
+.menu.open .sheet{visibility:visible;clip-path:circle(150% at calc(100% - 36px) 32px);transition:clip-path .8s var(--out),visibility 0s}
+.menu.open .sheet a{transform:none;transition:transform .8s var(--out) calc(.14s + var(--i)*.065s),opacity .25s,translate .35s var(--out)}
+.menu.open .scrim{visibility:visible;opacity:1;transition:opacity .5s,visibility 0s}
+.menu.open .burger span{transform:rotate(45deg)}.menu.open .burger span+span{transform:rotate(-45deg)}
 
 .hero{min-height:min(100svh,900px);display:grid;align-items:end;background:linear-gradient(#4f9cf5,#bfe0ff 78%);padding-top:90px;padding-bottom:clamp(40px,7vw,84px)}
 .clouds,.stars{position:absolute;inset:0;width:100%;height:100%}
@@ -37,12 +59,12 @@ nav a{font-weight:600;font-size:15px;text-decoration:none;padding:10px 0}nav a:h
 .perch{--w:clamp(190px,27vw,300px);position:relative;z-index:2;width:var(--w);margin-left:auto;margin-right:clamp(0px,4vw,48px);margin-bottom:calc(var(--w)*-.646);filter:drop-shadow(0 10px 10px #1b204430)}
 .her{display:grid;width:100%;padding:0;border:0;background:none;cursor:pointer}
 .her img{grid-area:1/1;width:100%;opacity:0;transition:opacity .35s}.her img.on{opacity:1}
-.says,.reply,.quote{font:600 18px/1.35 Fredoka,Manrope,sans-serif;color:var(--rose);background:#fff;border-radius:20px;padding:12px 18px;width:max-content;max-width:100%;margin:0}
+.says,.reply{font:600 18px/1.35 Fredoka,Manrope,sans-serif;color:var(--rose);background:#fff;border-radius:20px;padding:12px 18px;width:max-content;max-width:100%;margin:0}
 /* Her picture, and over it the moving one when she is there. The boxes match FRAMES in packages/stage/src/website.ts;
    the canvas is wider than its box, so that an arm can reach out. */
 .koharu{position:relative}
 .koharu canvas{position:absolute;top:0;left:-40%;width:180%;max-width:none;height:100%;opacity:0;pointer-events:none;transition:opacity .4s}
-.live canvas{opacity:1}.live img,.her.live img.on{opacity:0}
+.live canvas,.live+.stage canvas{opacity:1}.live img,.her.live img.on{opacity:0}
 .says{position:absolute;right:82%;top:14%;max-width:230px;border-bottom-right-radius:4px;transition:opacity .3s}
 .button,button.soft,.row button{display:inline-block;font:700 17px Manrope,system-ui,sans-serif;border:0;border-radius:14px;padding:15px 24px;background:var(--rose);color:#fff;text-decoration:none;cursor:pointer}
 .button:hover,.row button:hover{background:#96345a}
@@ -51,13 +73,19 @@ nav a{font-weight:600;font-size:15px;text-decoration:none;padding:10px 0}nav a:h
 .ask{background:var(--cream);padding-bottom:0}
 .ask .two{align-items:end}.ask .two>div:first-child{padding-bottom:clamp(56px,8vw,112px);align-self:center}
 kbd{font:700 13px Manrope,sans-serif;border:1px solid #1b204440;border-bottom-width:3px;border-radius:7px;padding:3px 8px;background:#fff}
-.chips{display:flex;flex-wrap:wrap;gap:10px;margin:22px 0}
-.chips button{font:600 15px/1.35 Manrope,system-ui,sans-serif;text-align:left;color:var(--ink);background:#fff;border:1.5px solid #1b204430;border-radius:22px;padding:10px 16px;min-height:44px;cursor:pointer}
-.chips button:hover{border-color:var(--rose)}.chips button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#fff}
-.talk{display:grid;grid-template-columns:minmax(0,1fr) clamp(130px,16vw,185px);gap:16px;align-content:end;height:clamp(430px,48vw,540px);overflow-y:clip}
+.asks{display:flex;flex-direction:column;gap:2px;margin:24px 0 16px;padding:6px;background:#fff;border-radius:20px;box-shadow:0 10px 30px #1b204414}
+.asks button{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px;padding:10px 16px;border:0;border-radius:14px;background:none;color:var(--ink);font:600 15px/1.35 Manrope,system-ui,sans-serif;text-align:left;cursor:pointer;transition:background .25s,color .25s}
+.asks button::after{content:"→";content:"→"/"";font-size:18px;line-height:1;opacity:.4;transition:opacity .25s,transform .4s cubic-bezier(.16,1,.3,1)}
+.asks button:hover{background:#ffe3ef}.asks button:hover::after{opacity:1;transform:translateX(4px)}
+.asks button[aria-pressed=true]{background:var(--ink);color:#fff}.asks button[aria-pressed=true]::after{opacity:1}
+.talk{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(130px,16vw,185px);grid-template-rows:auto 1fr;gap:16px;height:clamp(430px,48vw,540px);overflow-y:clip}
 .talk .koharu{grid-area:1/2/3/3;align-self:start}.talk img{width:100%}
-.you{align-self:end;justify-self:start;background:#dcecff;border-radius:20px 20px 20px 4px;padding:12px 18px;margin:0}
-.reply{align-self:start;justify-self:end;background:#ffe3ef;color:#a03a5f;border-bottom-right-radius:4px;margin-bottom:40%}
+/* She and her 3D words are drawn here (packages/stage/src/website-words.ts). While they are there the bubble is not. */
+.stage{position:absolute;inset:0 -18px 0 0;pointer-events:none}
+.stage canvas{display:block;width:100%;height:100%;opacity:0;transition:opacity .4s}
+.you{align-self:start;justify-self:start;background:#dcecff;border-radius:20px 20px 20px 4px;padding:12px 18px;margin:0}
+.reply{align-self:start;justify-self:end;background:#ffe3ef;color:#a03a5f;border-bottom-right-radius:4px;transition:opacity .4s}
+.spoken .reply{opacity:0;transition:none}
 
 .due{background:linear-gradient(160deg,#ffb27a,#ff8fae 60%,#e479b4);padding-bottom:0;overflow:hidden}
 .due .two{align-items:end}.due .koharu{width:min(100%,520px);justify-self:center}.due .koharu canvas{left:-80%;width:260%}
@@ -77,7 +105,18 @@ kbd{font:700 13px Manrope,sans-serif;border:1px solid #1b204440;border-bottom-wi
 .moods{background:var(--pink);padding-bottom:0}
 .moods .two{align-items:end}.moods .two>div:not(.koharu){align-self:center;padding-bottom:clamp(40px,7vw,96px)}
 .moods .koharu{width:clamp(150px,20vw,230px);justify-self:center}
-.quote{font-size:clamp(20px,2.2vw,26px);border-bottom-left-radius:4px;min-height:5.2em;padding:18px 22px;width:100%}
+/* Her personalities: joined buttons, a marker that slides to the chosen one (--at) and points at what she says. */
+.persona{--at:0;--one:20%;margin:24px 0 16px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 14px 36px #8a2f5a26}
+.segments{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#ffe6f0}
+.persona[data-mood="1"]{--at:20%}.persona[data-mood="2"]{--at:40%}.persona[data-mood="3"]{--at:60%}.persona[data-mood="4"]{--at:80%}
+.marker{position:absolute;top:0;bottom:0;left:var(--at);width:var(--one);background:var(--rose);transition:left .5s cubic-bezier(.3,1.25,.4,1),width .5s cubic-bezier(.3,1.25,.4,1)}
+.marker::after{content:"";position:absolute;left:50%;bottom:-6px;width:14px;height:14px;margin-left:-7px;background:inherit;border-radius:0 0 3px;transform:rotate(45deg)}
+.segments button{position:relative;min-height:54px;padding:0 4px;border:0;background:none;color:var(--ink);font:600 15px/1.2 Manrope,system-ui,sans-serif;cursor:pointer;transition:color .3s}
+.segments button::before{content:"";position:absolute;left:0;top:16px;bottom:16px;width:1px;background:#1b204426;transition:opacity .2s}
+.segments button:first-of-type::before,.segments [aria-pressed=true]::before,.segments [aria-pressed=true]+button::before{opacity:0}
+.segments button:hover{color:#96345a}.segments button[aria-pressed=true]{color:#fff}.segments button:active{scale:.96}
+.segments button:focus-visible{outline-offset:-6px}.segments [aria-pressed=true]:focus-visible{outline-color:#fff}
+.quote{padding:30px 24px 26px;min-height:5.6em;font:600 clamp(20px,2.2vw,26px)/1.35 Fredoka,Manrope,sans-serif;color:var(--rose)}.quote p{margin:0;max-width:none}
 
 .helps dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));gap:30px clamp(28px,6vw,88px);margin:36px 0 0}
 .helps dt{font:400 25px/1.2 Outfit,sans-serif;margin-bottom:6px}.helps dd{margin:0}
@@ -93,25 +132,55 @@ code{font-size:12px;overflow-wrap:anywhere}
 .pause{position:fixed;display:flex;align-items:center;gap:8px;left:14px;bottom:14px;z-index:5;font:600 14px Manrope,system-ui,sans-serif;color:var(--ink);background:#fffffff0;border:1.5px solid #1b204430;border-radius:22px;padding:0 16px;min-height:44px;cursor:pointer;box-shadow:0 6px 18px #1b204426}
 .pause:hover{border-color:var(--rose)}.pause[hidden]{display:none}
 
-.night{background:linear-gradient(#141a40,#3b3a78);padding-top:clamp(50px,7vw,90px);padding-bottom:28px}
-footer{position:relative;max-width:1000px;margin:56px auto 0;color:#dfe2ff;font-size:14px}footer p{max-width:none;margin:0 0 6px}
+.night{background:linear-gradient(#141a40,#3b3a78);padding-top:clamp(50px,7vw,90px);padding-bottom:0}
 .stars{height:500px}
+/* The footer: a sheet that rises as you reach it, and the credits that pop up out of their button. */
+.foot{position:relative;margin:72px calc(-1*max(5vw,18px)) 0;color:var(--ink);font-size:16px}
+.riser{overflow:clip;background:linear-gradient(var(--pink),var(--pink)) bottom/100% 4px no-repeat}
+.panel{background:var(--pink);border-radius:36px 36px 0 0;padding:clamp(40px,5vw,64px) max(5vw,18px) 74px} /* the pause button fits below */
+.footgrid{display:grid;grid-template-columns:2fr 1fr 1fr;gap:32px 40px}
+.foot .big{display:inline-block;text-decoration:none;font:300 clamp(52px,7vw,92px)/1 Outfit,system-ui,sans-serif;letter-spacing:-.03em}.big+p{margin:14px 0 0;max-width:44ch;text-wrap:balance}
+.foothead{margin:0 0 6px;font:400 20px/1.3 Outfit,system-ui,sans-serif}
+.foot ul{list-style:none;margin:0;padding:0}.foot li a{display:inline-block;padding:7px 0;text-decoration:none;font-weight:600;transition:translate .35s var(--out)}.foot li a:hover{translate:6px 0;text-decoration:underline}
+.footend{display:flex;align-items:center;justify-content:space-between;gap:12px 32px;margin-top:36px;padding-top:18px;border-top:1px solid #1b204430}.footend p{margin:0;max-width:90ch;font-size:15px;line-height:1.5}
+.creditsbtn{flex:none;min-height:48px;padding:0 22px;border:0;border-radius:14px;background:var(--ink);color:#fff;font:600 16px Manrope,system-ui,sans-serif;cursor:pointer;transition:scale .35s var(--out)}.creditsbtn:hover{scale:1.05}.creditsbtn:active{scale:.95}
+.credits{position:absolute;right:max(5vw,18px);bottom:136px;width:min(380px,100% - 36px);padding:24px 26px;background:#fff;border-radius:22px;box-shadow:0 24px 60px #1b204455;visibility:hidden;opacity:0;transform:translateY(24px) scale(.9);transform-origin:calc(100% - 50px) 100%;transition:transform .25s ease-in,opacity .2s,visibility 0s .25s}
+.credits p{margin:0 0 12px;opacity:0;translate:0 14px}.credits .foothead{font-size:26px}.credits p:last-child{margin:0}
+.foot.open .credits{visibility:visible;opacity:1;transform:none;transition:transform .55s cubic-bezier(.3,1.35,.4,1),opacity .2s,visibility 0s}
+.foot.open .credits p{opacity:1;translate:0 0;transition:opacity .4s .1s,translate .6s var(--out) .1s}.foot.open .credits p:nth-child(2){transition-delay:.17s}.foot.open .credits p:nth-child(3){transition-delay:.24s}
+@supports(animation-timeline:view()){@media(prefers-reduced-motion:no-preference){
+  .riser{view-timeline:--foot}.panel,.rise{animation:popup linear both;animation-timeline:--foot;animation-range:entry 0% entry 90%}
+  .rise{--from:90px;animation-range:entry 20% entry 85%}.rise:nth-child(2){--from:150px}.rise:nth-child(3){--from:210px}
+}}
+@keyframes popup{from{transform:translateY(var(--from,45%))}to{transform:none}}
+
 .lost{min-height:100svh;position:relative;padding:0}
 
 @media(max-width:760px){
   body{font-size:16px}
   .two,.privacy .two,.faq .two{grid-template-columns:minmax(0,1fr)}
   .pause{left:auto;right:10px;bottom:10px;width:44px;padding:0;justify-content:center}.pause span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-  .top{flex-wrap:wrap}nav{gap:0 18px}nav a{font-size:14px;white-space:nowrap}
-  .hero{padding-top:118px;min-height:0}
+  .hero{padding-top:96px;min-height:0}
   .big .inside{padding-right:clamp(22px,4vw,48px);padding-top:calc(var(--legs) + 14px)}
   .desk{--legs:72px}
   .perch{--w:190px;margin-right:4px}
   .says{right:78%;max-width:150px;font-size:16px}
-  .ask .two>div:first-child,.due .two>div:not(.koharu),.moods .two>div:not(.koharu){padding-bottom:0}
-  .talk{height:400px}
+  .due .two>div:not(.koharu),.moods .two>div:not(.koharu){padding-bottom:0}
+  /* The list and she side by side, her answer above them. */
+  .ask .two{position:relative;grid-template:auto auto minmax(112px,auto) auto 1fr/minmax(0,1fr) clamp(112px,34vw,185px);gap:0 12px}
+  .ask .two>div:first-child,.talk{display:contents}
+  .ask h2,.ask h2+p{grid-column:1/-1}.ask .you,.asks button::after{display:none}
+  .reply{grid-area:3/1/4/3;place-self:end;margin:0 0 12px;padding:10px 16px;font-size:16px}
+  .asks{grid-area:4/1;align-self:start;margin:0;padding:5px}.asks button{min-height:46px;padding:9px 12px;font-size:14px}
+  .ask .small{grid-area:5/1;align-self:start;padding:12px 0 26px 4px}
+  .talk .koharu{grid-area:4/2/6/3;align-self:end}
+  .stage{grid-area:3/1/6/3;inset:0 -14px 0 0}
   .due .koharu{order:1}
   .moods .koharu{width:150px}
+  /* "Tsundere" needs more room than the others. */
+  .segments{grid-template-columns:1fr 1.45fr 1fr 1fr 1fr}.segments button{font-size:clamp(12px,3.6vw,15px)}.quote{min-height:6.9em}.persona{--one:18.349%}
+  .persona[data-mood="1"]{--at:18.349%;--one:26.606%}.persona[data-mood="2"]{--at:44.954%}.persona[data-mood="3"]{--at:63.303%}.persona[data-mood="4"]{--at:81.651%}
+  .footgrid{grid-template-columns:1fr 1fr}.footgrid>:first-child{grid-column:1/-1}.footend{flex-direction:column;align-items:stretch}
+  .credits{right:18px;transform-origin:50% 100%}
 }
-@media(max-width:430px){nav a:first-child{display:none}} /* it is the very next thing on the page */
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

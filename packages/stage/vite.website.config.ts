@@ -9,6 +9,8 @@ export default defineConfig({
     outDir: resolve(__dirname, "../../website/live"),
     emptyOutDir: false,
     chunkSizeWarningLimit: 1200,
+    // The letters of her words come inside the file, decoded there (the site allows no data: fonts).
+    assetsInlineLimit: 40_000,
     modulePreload: false,
     rollupOptions: {
       input: resolve(__dirname, "src/website.ts"),
