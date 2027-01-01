@@ -124,6 +124,8 @@ def main():
         COMPANION_DATA_DIR=str(out / "data"),
         COMPANION_SCRIPT=str(out / "script.txt"),
         COMPANION_QUALITY="medium",
+        # Longer than the engine waits before it first looks around.
+        COMPANION_SLOW_START="9",
         COMPANION_AUTOQUIT_SECS="600",
         COMPANION_FAKE_WINDOWS=f"{LEFT},{TOP},{LEFT + WIDTH},{TOP + HEIGHT}",  # not used on Windows
     )
@@ -186,7 +188,7 @@ def main():
     summary = ["### Load test", "", *table, "", "Percent of one processor core. Without a graphics card, drawing is part of it.", ""]
     summary += [f"- {what}: {'pass' if passed else '**FAIL**'}" for what, passed in checks]
     if not all(passed for _, passed in checks):
-        notes = [l for l in lines if l.startswith(("[renderer] error", "[windows]", "[engine]", "[selftest]", "warning:")) or "panicked" in l]
+        notes = [l for before, l in zip([""] + lines, lines) if l.startswith(("[renderer] error", "[windows]", "[engine]", "[selftest]", "warning:")) or "panicked" in l or "panicked" in before]
         summary += ["", "```", *(l[:200] for l in notes[-40:]), "```"]
     summary = "\n".join(summary) + "\n"
     (out / "summary.md").write_text(summary, encoding="utf-8")

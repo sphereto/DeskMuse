@@ -20,6 +20,17 @@ pub fn covered() -> bool {
     COVERED.load(Ordering::Relaxed)
 }
 
+/// `COMPANION_SLOW_START` seconds before her window opens, as on a slow PC: the engine is long awake by then.
+pub fn slow_start() {
+    if cfg!(debug_assertions)
+        && let Some(secs) = std::env::var("COMPANION_SLOW_START")
+            .ok()
+            .and_then(|s| s.parse().ok())
+    {
+        std::thread::sleep(Duration::from_secs(secs));
+    }
+}
+
 pub fn spawn(app: &AppHandle) {
     if !cfg!(debug_assertions) {
         return;

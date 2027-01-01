@@ -50,8 +50,8 @@ pub fn step(app: &AppHandle, progress: u8, text: &str) {
     });
 }
 
-/// Keeps her window hidden and shows the loading window. Call right after her window is opened.
-pub fn begin(app: &AppHandle) -> tauri::Result<()> {
+/// Before anything else starts: the engine asks whether she has arrived long before her window exists.
+pub fn prepare(app: &AppHandle) {
     app.manage(Startup {
         now: Mutex::new(Progress {
             progress: 20,
@@ -61,6 +61,10 @@ pub fn begin(app: &AppHandle) -> tauri::Result<()> {
         finished: Mutex::new(false),
         drawn: AtomicBool::new(false),
     });
+}
+
+/// Keeps her window hidden and shows the loading window. Call right after her window is opened.
+pub fn begin(app: &AppHandle) -> tauri::Result<()> {
     crate::hold_stage(app, true);
     WebviewWindowBuilder::new(app, SPLASH, WebviewUrl::App("splash.html".into()))
         .title("DeskMuse")

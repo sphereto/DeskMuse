@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DeskMuse: a companion who lives on your Windows desktop</title>
+<meta name="description" content="Koharu sits on your windows, hides behind them, keeps your reminders and knocks on the screen when it's time. A desktop companion and assistant for Windows 10 and 11.">
+<link rel="canonical" href="https://deskmuse.pages.dev/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="DeskMuse: she lives on your desktop">
+<meta property="og:description" content="Koharu sits on your windows, keeps your reminders and knocks on the screen when it's time. For Windows 10 and 11.">
+<meta property="og:url" content="https://deskmuse.pages.dev/">
+<meta property="og:image" content="https://deskmuse.pages.dev/img/share.jpg">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#4f9cf5">
+<link rel="icon" href="img/icon.png">
+<link rel="preload" href="fonts/outfit.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top">
+  <a class="name" href="#main">DeskMuse</a>
+  <nav aria-label="Main"><a href="#ask">Ask her</a><a href="#lives">What she does</a><a href="#privacy">Privacy</a><a href="https://github.com/sphereto/DeskMuse">GitHub</a></nav>
+</header>
+
+<main id="main">
+<section class="hero">
+  <svg class="clouds" viewBox="0 0 1440 700" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
+    <circle cx="1180" cy="130" r="230" fill="#fff" opacity=".13"/><circle cx="1180" cy="130" r="120" fill="#fff" opacity=".2"/>
+    <path fill="#a9d4ff" d="M-20 520c60-70 150-60 190-20 30-90 170-110 230-20 60-50 150-30 170 40 70-50 170-40 210 30 50-90 190-110 250-20 60-60 170-40 200 30 60-40 150-30 230 40v120H-20z"/>
+    <path fill="#d4eaff" d="M-20 600c70-70 170-60 220-10 50-80 180-80 230 0 80-60 190-50 230 20 60-80 200-80 250 0 60-60 170-60 220 0 70-60 210-50 330 30v80H-20z"/>
+    <path fill="#fff8ee" d="M-20 660c90-50 190-50 270-10 80-50 210-50 280 0 90-50 220-40 290 10 80-60 230-60 310-10 90-40 200-40 330 10v60H-20z"/>
+  </svg>
+  <div class="desk">
+    <div class="perch">
+      <p class="says" id="says" aria-live="polite">A seat with a view!</p>
+      <button class="her" id="her" aria-label="Poke Koharu">
+        <img src="img/sit.webp" width="520" height="870" alt="Koharu, a young woman in a pink top, sitting on the edge of the window" class="on" data-pose="sit">
+        <img src="img/kick.webp" width="520" height="870" alt="" data-pose="kick">
+        <img src="img/hum.webp" width="520" height="870" alt="" data-pose="hum">
+        <img src="img/stretch.webp" width="520" height="870" alt="" data-pose="stretch">
+      </button>
+    </div>
+    <div class="window big">
+      <div class="bar"><span>DeskMuse</span><i></i><i></i><i></i></div>
+      <div class="inside">
+        <h1>She lives on your desktop</h1>
+        <p class="lead">Koharu sits on your windows, keeps you company, and knocks on the screen when it's time for something. A companion and an assistant, for Windows 10 and 11.</p>
+        <p class="go"><a class="button" id="get" href="https://github.com/sphereto/DeskMuse">Follow along on GitHub</a></p>
+        <p class="small" id="getnote">The first version isn't out yet. The download will appear right here.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="ask" id="ask">
+  <div class="wrap two">
+    <div>
+      <h2>Ask her something</h2>
+      <p>Type it, or hold <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>Space</kbd> and say it. Everyday things like these work without an AI account. Pick one:</p>
+      <div class="chips" id="chips"></div>
+      <p class="small">These are her real answers, recorded from the app.</p>
+    </div>
+    <div class="talk">
+      <p class="you" id="you">what is 18 × 24?</p>
+      <p class="reply" id="reply" aria-live="polite">That's 432.</p>
+      <img src="img/stand.webp" width="330" height="975" alt="Koharu standing and listening" loading="lazy">
+    </div>
+  </div>
+</section>
+
+<section class="due" id="due">
+  <div class="wrap two">
+    <img src="img/due.webp" width="803" height="1058" alt="Koharu close up, filling the screen" loading="lazy">
+    <div>
+      <h2>You won't miss this one</h2>
+      <p>When a timer or reminder is up she vanishes, comes back huge, and knocks on the inside of your screen. Ask her to wake you and she keeps knocking, a little louder each time. In a full-screen game she waits until you're done.</p>
+      <div class="card" id="card">
+        <p class="cardtitle">Tea is ready</p>
+        <p id="duesays" aria-live="polite">Knock, knock!</p>
+        <div class="row"><button id="done">Done</button><button id="snooze" class="soft">5 more minutes</button></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="lives" id="lives">
+  <div class="wrap hideout">
+    <div class="window">
+      <div class="bar"><span>What she does all day</span><i></i><i></i><i></i></div>
+      <div class="inside">
+        <h2>Your windows are her furniture</h2>
+        <ul class="plain">
+          <li><b>Sits on them.</b> She swings her legs, looks down at what's inside, hums and stretches.</li>
+          <li><b>Hides behind them.</b> Say “hide”, or play hide and seek and go find her.</li>
+          <li><b>Notices you.</b> She cheers when you start a game and settles down when you play a video.</li>
+          <li><b>Dances</b> when music plays.</li>
+          <li><b>Gets sleepy.</b> Late at night she yawns, then nods off beside you. A pat wakes her.</li>
+        </ul>
+      </div>
+    </div>
+    <img src="img/behind.webp" width="134" height="750" alt="Koharu looking out from behind the window" loading="lazy">
+  </div>
+</section>
+
+<section class="moods">
+  <div class="wrap two">
+    <div>
+      <h2>Five ways to be Koharu</h2>
+      <p>Her personality changes what she says and how she takes a poke. You've been working for too long. She says:</p>
+      <div class="chips" id="moods"></div>
+      <p class="quote" id="mood" aria-live="polite">You've been at it for a good while. Stretch a little, and drink some water?</p>
+    </div>
+    <img src="img/dance.webp" width="365" height="975" alt="Koharu dancing" loading="lazy">
+  </div>
+</section>
+
+<section class="helps">
+  <div class="wrap">
+    <h2>And she gets things done</h2>
+    <dl>
+      <div><dt>Two things at once</dt><dd>“When I say study time, open Notepad and set a timer for 25 minutes.” From then on, “study time” does both.</dd></div>
+      <div><dt>A tidy Downloads folder</dt><dd>She sorts the files into folders once you say yes, and puts them all back if you change your mind.</dd></div>
+      <div><dt>Long documents, short</dt><dd>Drop one on her and say “summarize it”. This needs an AI service, and she asks before sending anything.</dd></div>
+      <div><dt>Your own character</dt><dd>Drop a VRM character or a VRMA animation on her, and she puts it on or learns it.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="privacy" id="privacy">
+  <div class="wrap two">
+    <h2>What stays on your PC</h2>
+    <div>
+      <ul class="plain">
+        <li><b>Everyday commands, reminders and lists</b> are handled on your PC.</li>
+        <li><b>Your voice</b> is turned into text on your PC.</li>
+        <li><b>What you're doing:</b> she sees which program is in front, never its title or contents. You can turn that off.</li>
+      </ul>
+      <h3>What leaves it, and when</h3>
+      <ul class="plain">
+        <li><b>Chats</b> go to an AI service only if you connect one. It can be one on your own PC, such as Ollama.</li>
+        <li><b>A document or copied text</b> goes there only after you say yes to it.</li>
+        <li><b>Your city</b> goes to Open-Meteo when you ask about the weather.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="night">
+  <svg class="stars" viewBox="0 0 1440 500" preserveAspectRatio="xMidYMin slice" aria-hidden="true">
+    <path fill="#fff3cf" d="M1190 70a62 62 0 1 0 58 84 50 50 0 1 1-58-84z"/>
+    <g fill="#fff"><circle cx="90" cy="90" r="2"/><circle cx="210" cy="200" r="1.5"/><circle cx="330" cy="60" r="2.5"/><circle cx="470" cy="150" r="1.5"/><circle cx="610" cy="50" r="2"/><circle cx="760" cy="120" r="1.5"/><circle cx="880" cy="40" r="2"/><circle cx="1010" cy="190" r="2"/><circle cx="1090" cy="60" r="1.5"/><circle cx="1330" cy="220" r="2"/><circle cx="1390" cy="70" r="1.5"/><circle cx="150" cy="330" r="1.5"/><circle cx="1290" cy="340" r="1.5"/></g>
+  </svg>
+  <div class="desk">
+    <div class="perch"><img src="img/sleep.webp" width="520" height="870" alt="Koharu asleep, sitting on the window" loading="lazy"></div>
+    <div class="window big">
+      <div class="bar"><span>Before you download</span><i></i><i></i><i></i></div>
+      <div class="inside">
+        <h2>Shh. She's asleep.</h2>
+        <ul class="plain">
+          <li><b>You need</b> Windows 10 (22H2) or 11, 64-bit. No administrator rights.</li>
+          <li><b>It's early.</b> DeskMuse is still being built, so expect rough edges.</li>
+          <li><b>Windows will warn you</b> about the installer, because it has no paid signature yet. Choose <b>More info</b>, then <b>Run anyway</b>. Only do that with a file from this page or our GitHub.</li>
+        </ul>
+        <p class="go"><a class="button" id="get2" href="https://github.com/sphereto/DeskMuse">Follow along on GitHub</a></p>
+      </div>
+    </div>
+  </div>
+  <footer>
+    <p>Koharu's model: “FREE 3” by AnimeFreak, from <a href="https://hub.vroid.com/en/characters/1068688385771703078/models/6328890032716575923">VRoid Hub</a>. Fonts: Outfit, Manrope and Fredoka, SIL Open Font License.</p>
+    <p>This site has no cookies or trackers. It asks GitHub whether there is a download yet. <a href="https://github.com/sphereto/DeskMuse/issues">Report a problem</a></p>
+  </footer>
+</section>
+</main>
+</body>
+</html>

@@ -32,6 +32,9 @@ verified by running the app on a Windows machine, using the short checklist in e
 - behind a full-screen app she still draws, or everything together takes more than 15% of a core;
 - she does not come back afterwards, or drawing went wrong even once.
 
+It also starts the app slowly (`COMPANION_SLOW_START`), as a slow PC would: the engine once crashed when her window took
+longer than 7.5 seconds to open.
+
 CI machines have no graphics card, so the processor draws her there. What that takes is shown but never fails the test,
 because it says little about a real PC. With `COMPANION_LOG=1` the app prints the same numbers (`[renderer] drawing:`).
 

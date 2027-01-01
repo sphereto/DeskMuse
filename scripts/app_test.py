@@ -286,7 +286,9 @@ def main():
     for what, passed in checks:
         result = "pass" if passed else "**FAIL**"
         lines.append(f"- {what}: {result}")
-    notes = [l for l in text.splitlines() if l.startswith(("warning:", "[selftest]", "[renderer] intro")) or "panicked" in l]
+    lines_out = text.splitlines()
+    notes = [l for before, l in zip([""] + lines_out, lines_out)
+             if l.startswith(("warning:", "[selftest]", "[renderer] intro")) or "panicked" in l or "panicked" in before]
     if notes:
         lines += ["", "```", *notes[:40], "```"]
     summary = "\n".join(lines) + "\n"

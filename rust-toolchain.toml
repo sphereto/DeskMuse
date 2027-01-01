@@ -1,6 +1,0 @@
-# An exact version, so a new Rust release cannot break CI by surprise. Raise it on purpose, here and in
-# .github/workflows.
-[toolchain]
-channel = "1.100.1"
-components = ["rustfmt", "clippy"]
-profile = "minimal"

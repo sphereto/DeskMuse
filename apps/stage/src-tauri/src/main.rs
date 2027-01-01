@@ -1085,13 +1085,15 @@ fn main() {
                 std::process::exit(0);
             }
             let handle = app.handle();
+            // The engine looks at these from its first moment on, however long her window takes to open.
+            startup::prepare(handle);
+            app.manage(Fullscreen(AtomicBool::new(false)));
             // The voice exists before the engine, which speaks through it. It stays muted until the engine has set
             // up the settings file and the saved choice can be read below.
             app.manage(voice::spawn(handle.clone(), true));
             // The engine starts first and lives for the whole run, with or without a window.
             let engine = engine::spawn(handle.clone())?;
             app.manage(engine);
-            app.manage(Fullscreen(AtomicBool::new(false)));
             app.state::<voice::Voice>()
                 .set_muted(saved_settings(handle).voice_muted);
             // Something is due: show the plans page, where "done" and "snooze" are, without taking the keyboard from
@@ -1127,6 +1129,7 @@ fn main() {
             {
                 eprintln!("warning: {e}");
             }
+            selftest::slow_start();
             open_stage(handle)?;
             startup::begin(handle)?;
             music::spawn(handle);
