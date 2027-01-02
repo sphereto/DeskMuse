@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMHumanBoneName, VRMLoaderPlugin, VRMUtils, type VRM } from "@pixiv/three-vrm";
+import { clearArms, fitHair, measureBody, type BodyShape } from "./body-shape";
 import type { BodySegment, Character, CharacterInput } from "./character";
 import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionProxy, type VRMAnimation } from "@pixiv/three-vrm-animation";
 import { knocksIn, LOOPING, type ClipSlot, type Knocks } from "./clips";
@@ -41,13 +42,18 @@ const SIT_KICK = 0.15;
 /** Sitting on the floor: thighs forward, knees a little bent. */
 const FLOOR_THIGH = 1.45;
 const FLOOR_KNEE = 0.35;
-/** Asleep: the spine and head fold forward (radians). */
+/** Just enough to lay her curled fingers on her legs rather than in them. */
+const LAP_LIFT = 0.07;
+const SIDEWAYS = new THREE.Vector3(1, 0, 0);
+/** Seated, her hands lie on her thighs, palms down. Solved for, not guessed; the left arm's angles in radians. */
+const LAP = { upper: [0.295, -0.966, -0.557], lower: [0.271, -1.031, 0] } as const;
 /** Hip to ankle on a character of standard height, for keeping the feet still in a weight shift. */
 const LEG_LENGTH_M = 0.8;
 /** A wave: how far above level the upper arm goes, how much the elbow bends, and how far the forearm swings. */
 const WAVE_LIFT = 0.15;
 const WAVE_BEND = 1.25;
 const WAVE_SWING = 0.4;
+/** Asleep: the spine and head fold forward (radians). */
 const SLUMP_SPINE = 0.3;
 const SLUMP_HEAD = 0.5;
 const MAX_PHYSICS_STEP_S = 1 / 30;
@@ -103,6 +109,8 @@ export class VrmCharacter implements Character {
    * rotations about x and z mirrored (arms would go up instead of down). This is -1 for 0.x, 1 otherwise.
    */
   private readonly mirror: 1 | -1;
+  /** Her measured outline, or null for a model too simple to measure. */
+  private readonly shape: BodyShape | null;
 
   private constructor(private readonly vrm: VRM, label: string) {
     this.label = label;
@@ -123,6 +131,8 @@ export class VrmCharacter implements Character {
     // How high the pelvis is above the feet when standing (the root is at the origin here), less a little so she
     // sits on the edge rather than with the hip joint on it.
     this.root.updateMatrixWorld(true);
+    this.shape = measureBody(vrm, this.root);
+    fitHair(vrm, this.shape);
     this.seatOffsetM = hips ? Math.max(0, hips.getWorldPosition(new THREE.Vector3()).y - 0.05) : TARGET_HEIGHT_M * 0.5;
   }
 
@@ -307,8 +317,9 @@ export class VrmCharacter implements Character {
     // Rest pose: arms down at the sides instead of the T-pose the file is saved in (animations replace this).
     const leftArm = humanoid.getNormalizedBoneNode("leftUpperArm");
     const rightArm = humanoid.getNormalizedBoneNode("rightUpperArm");
-    if (leftArm) leftArm.rotation.z = -ARM_DROP + idle.armRaise;
-    if (rightArm) rightArm.rotation.z = ARM_DROP - idle.armRaise - emote.wave * (ARM_DROP + WAVE_LIFT);
+    // All three angles, or what sitting, holding or knocking did to an arm would still be in it afterwards.
+    leftArm?.rotation.set(0, 0, -ARM_DROP + idle.armRaise);
+    rightArm?.rotation.set(0, 0, ARM_DROP - idle.armRaise - emote.wave * (ARM_DROP + WAVE_LIFT));
 
     this.applyWalk(input.walk.blend, input.walk.phase, input.sit, input.floorSit, input.time, idle.kick);
 
@@ -357,6 +368,9 @@ export class VrmCharacter implements Character {
     const chest = humanoid.getNormalizedBoneNode("chest") ?? spine;
     if (chest) chest.rotation.x = -input.breath * 0.015 + idle.chestPitch + (chest === spine ? SLUMP_SPINE * slump : 0);
 
+    const seated = Math.min(1, input.sit + input.floorSit);
+    if (seated > 0) this.applyLap(seated * (1 - Math.min(1, idle.armRaise * 1.5)), seated * (1 - Math.max(emote.wave, Math.min(1, idle.armRaise * 1.5))));
+
     if (input.dance) this.applyDance(input.dance);
     if (input.hold) this.applyHold(input.hold.weight, input.hold.gap);
     if (input.knock) this.applyKnock(input.knock);
@@ -364,6 +378,7 @@ export class VrmCharacter implements Character {
     // Every bone is set from the code pose first, so a clip that ends or fades leaves nothing behind.
     this.resetUnposed();
     this.applyClips(input);
+    if (this.shape) clearArms(this.shape, this.root, input.dt);
 
     this.lookAtTarget.position.copy(input.lookTarget);
     this.root.worldToLocal(this.lookAtTarget.position);
@@ -387,6 +402,24 @@ export class VrmCharacter implements Character {
     const elapsed = Math.min(input.dt, MAX_PHYSICS_ELAPSED_S);
     const steps = Math.max(1, Math.ceil(elapsed / MAX_PHYSICS_STEP_S));
     for (let i = 0; i < steps; i++) this.vrm.update(elapsed / steps);
+  }
+
+  /** Lays her hands in her lap, each by its own amount. */
+  private applyLap(left: number, right: number): void {
+    const [spine, chest] = [this.vrm.humanoid.getNormalizedBoneNode("spine"), this.vrm.humanoid.getNormalizedBoneNode("chest")];
+    const lean = (spine?.rotation.x ?? 0) + (chest?.rotation.x ?? 0);
+    const back = new THREE.Quaternion();
+    for (const [side, m, weight] of [["left", 1, left], ["right", -1, right]] as const) {
+      for (const [part, [x, y, z]] of [["UpperArm", LAP.upper], ["LowerArm", LAP.lower]] as const) {
+        const bone = this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`);
+        if (!bone) continue;
+        bone.rotation.x += (x - bone.rotation.x) * weight;
+        bone.rotation.y += (m * y - bone.rotation.y) * weight;
+        bone.rotation.z += (m * z - bone.rotation.z) * weight;
+        // Leaning forward would press her hands into her legs, so the arms turn back by as much as she leans.
+        if (part === "UpperArm") bone.quaternion.premultiply(back.setFromAxisAngle(SIDEWAYS, -(lean + LAP_LIFT) * weight));
+      }
+    }
   }
 
   /** Adds dancing to the pose made so far: bent knees with the feet staying put, and arms. */

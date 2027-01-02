@@ -55,3 +55,14 @@ comes furthest forward, each time it stops there and goes back at least 1 cm. Ei
 ## Note on licences
 
 Clips you add are yours to check. Add any that ship with the app to `docs/measurements/asset-ledger.md` first.
+
+## Her arms stay out of her body
+
+`packages/stage/src/body-shape.ts` measures her outline from the model when it loads (trunk, thighs, sleeves). After every
+pose, made in code or played from a clip, an arm that would be inside her is swung out at the shoulder, by as little as will
+do and eased over a few frames. A clip made on a slimmer body therefore still looks right on her sweater.
+
+- It moves only the upper arms, by 40 degrees at most. Hands may rest on her: about 8 mm of give is allowed.
+- It does not keep her hands out of each other, or out of her face. A clip has to get those right itself.
+- Seated, her hands lie on her thighs (`LAP` in `vrm.ts`) unless a `sit.edge` clip moves her arms.
+- Hair that the model gives no weight gets a little, so it falls when she bows her head.

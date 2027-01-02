@@ -79,7 +79,7 @@ kbd{font:700 13px Manrope,sans-serif;border:1px solid #1b204440;border-bottom-wi
 .asks button:hover{background:#ffe3ef}.asks button:hover::after{opacity:1;transform:translateX(4px)}
 .asks button[aria-pressed=true]{background:var(--ink);color:#fff}.asks button[aria-pressed=true]::after{opacity:1}
 .talk{position:relative;display:grid;grid-template-columns:minmax(0,1fr) clamp(130px,16vw,185px);grid-template-rows:auto 1fr;gap:16px;height:clamp(430px,48vw,540px);overflow-y:clip}
-.talk .koharu{grid-area:1/2/3/3;align-self:start}.talk img{width:100%}
+.talk .koharu{grid-area:1/2/3/3;align-self:start}.talk img{width:118.92%;max-width:none;margin-left:-9.46%} /* wider than her box, for her hands */
 /* She and her 3D words are drawn here (packages/stage/src/website-words.ts). While they are there the bubble is not. */
 .stage{position:absolute;inset:0 -18px 0 0;pointer-events:none}
 .stage canvas{display:block;width:100%;height:100%;opacity:0;transition:opacity .4s}
@@ -88,7 +88,7 @@ kbd{font:700 13px Manrope,sans-serif;border:1px solid #1b204440;border-bottom-wi
 .spoken .reply{opacity:0;transition:none}
 
 .due{background:linear-gradient(160deg,#ffb27a,#ff8fae 60%,#e479b4);padding-bottom:0;overflow:hidden}
-.due .two{align-items:end}.due .koharu{width:min(100%,520px);justify-self:center}.due .koharu canvas{left:-80%;width:260%}
+.due .two{align-items:end}.due .koharu{width:min(100%,520px);justify-self:center}.due .koharu img{width:108.34%;max-width:none;margin-left:-4.17%}.due .koharu canvas{left:-80%;width:260%}
 .due .two>div:not(.koharu){padding-bottom:clamp(40px,7vw,96px);align-self:center}
 .card{background:var(--cream);border-radius:24px;padding:22px 24px;margin-top:28px;max-width:430px;box-shadow:0 18px 44px #5b1f3f4d}
 .card p{margin:0 0 6px}.cardtitle{font:400 28px Outfit,sans-serif}
@@ -99,12 +99,12 @@ kbd{font:700 13px Manrope,sans-serif;border:1px solid #1b204440;border-bottom-wi
 
 .lives{background:#8cc4ff;padding-bottom:0;overflow:hidden}
 .hideout{display:grid;grid-template-columns:minmax(0,1fr) clamp(64px,9vw,104px);align-items:end}
-.hideout .window{border-radius:14px 14px 0 0;z-index:1}.hideout img{width:100%}
+.hideout .window{border-radius:14px 14px 0 0;z-index:1}.hideout img{width:120.2%;max-width:none}
 .plain{list-style:none;padding:0;margin:0}.plain li{padding:12px 0;border-top:1px solid #1b204420}.plain li:first-child{border:0}
 
 .moods{background:var(--pink);padding-bottom:0}
 .moods .two{align-items:end}.moods .two>div:not(.koharu){align-self:center;padding-bottom:clamp(40px,7vw,96px)}
-.moods .koharu{width:clamp(150px,20vw,230px);justify-self:center}
+.moods .koharu{width:clamp(150px,20vw,230px);justify-self:center}.moods .koharu img{width:120.55%;max-width:none;margin-left:-10.27%}
 /* Her personalities: joined buttons, a marker that slides to the chosen one (--at) and points at what she says. */
 .persona{--at:0;--one:20%;margin:24px 0 16px;background:#fff;border-radius:16px;overflow:hidden;box-shadow:0 14px 36px #8a2f5a26}
 .segments{position:relative;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));background:#ffe6f0}
