@@ -178,7 +178,7 @@
               style:clip-path={item.path ? `path('${item.path}')` : null}
               onfocus={() => point(i)}
               onclick={() => void choose(i)}
-              ><span class="face"><Icon name={item.icon} />{#if style !== "halo"}<span class="text">{item.name}</span>{/if}</span></button
+              ><span class="face"><Icon name={item.icon} />{#if style !== "halo"}<span class="text">{style === "ring" ? (item.short ?? item.name) : item.name}</span>{/if}</span></button
             >
           {/each}
         {/key}

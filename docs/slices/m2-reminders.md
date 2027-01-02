@@ -25,6 +25,10 @@ Say it in the chat, or use the **Plans** button.
 | `cancel the dentist reminder` / `delete my alarm` | Removes that one. `undo that` brings it back |
 | `I usually have dinner at 8` | She uses that from then on |
 
+In the **Plans** window everything can be added, changed and deleted by hand. **Undo** brings back what was deleted
+last, for ten seconds. Timers count down there, with **+1 min** and **Stop**. **Clear finished** empties the ticked-off
+to-dos. A repeat that only talking can set (`every 30 minutes`) is kept when its words are changed.
+
 When something is due she waves and says it, and the chat window opens (without taking the keyboard) with **Done** and
 **Snooze**. Unanswered, she says it again every 5 minutes, 3 times in all.
 

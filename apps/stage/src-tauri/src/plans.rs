@@ -3,7 +3,9 @@
 
 use memory::Memory;
 use planner::talk::Talk;
-use planner::{Kind, Note, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, when_text};
+use planner::{
+    Kind, Note, Planner, Reminder, Removed, Repeat, TimeZone, Todo, clock_text, when_text,
+};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -31,9 +33,23 @@ pub enum PlanOp {
         id: u64,
         done: bool,
     },
+    AddNote {
+        text: String,
+    },
+    /// New words, and a new time and repeat if those were changed too.
+    Change {
+        id: u64,
+        text: String,
+        at_ms: Option<u64>,
+        repeat: Option<Repeat>,
+    },
     Remove {
         id: u64,
     },
+    /// Takes the ticked-off to-dos off the list.
+    ClearFinished,
+    /// Puts back what was removed last.
+    PutBack,
     Done {
         id: u64,
     },
@@ -47,8 +63,10 @@ pub enum PlanOp {
 #[serde(rename_all = "camelCase")]
 pub struct ReminderView {
     id: u64,
+    kind: Kind,
     text: String,
     at_ms: u64,
+    repeat: Repeat,
     /// "every other day". Empty for a one-off.
     every: String,
     ringing: bool,
@@ -60,6 +78,8 @@ pub struct PlansView {
     reminders: Vec<ReminderView>,
     todos: Vec<Todo>,
     notes: Vec<Note>,
+    /// What was removed last, if it can be put back: “Milk”, or "3 items".
+    removed: Option<String>,
     /// False when nothing will survive quitting (no data folder, or her memory is locked).
     saved: bool,
     problem: Option<String>,
@@ -81,6 +101,8 @@ pub struct Plans {
     planner: Planner,
     /// Her side of a conversation about plans.
     talk: Talk,
+    /// Removed in the panel last. Only kept while the app runs.
+    removed: Removed,
 }
 
 impl Plans {
@@ -88,6 +110,7 @@ impl Plans {
         let mut plans = Self {
             planner: Planner::new(),
             talk: Talk::default(),
+            removed: Removed::default(),
         };
         plans.reload(memory);
         plans
@@ -206,30 +229,65 @@ impl Plans {
         Some(reply)
     }
 
+    /// Remembers what was just removed. False if nothing was.
+    fn keep(&mut self, gone: Removed) -> bool {
+        let any = !gone.is_empty();
+        if any {
+            self.removed = gone;
+        }
+        any
+    }
+
     pub fn edit(&mut self, memory: &Memory, op: PlanOp, now_ms: u64) -> PlansView {
         let mut problem = None;
+        let mut worked = |result: Result<bool, String>| {
+            result.unwrap_or_else(|why| {
+                problem = Some(why);
+                false
+            })
+        };
         let changed = match op {
             PlanOp::View => false,
             PlanOp::Add {
                 text,
                 at_ms,
                 repeat,
-            } => match self.planner.add(Kind::Reminder, &text, at_ms, repeat) {
-                Ok(_) => true,
-                Err(why) => {
-                    problem = Some(why);
-                    false
+            } => worked(
+                self.planner
+                    .add(Kind::Reminder, &text, at_ms, repeat)
+                    .map(|_| true),
+            ),
+            PlanOp::AddTodo { text } => worked(self.planner.add_todo(&text).map(|_| true)),
+            PlanOp::AddNote { text } => worked(self.planner.add_note(&text).map(|_| true)),
+            PlanOp::Change {
+                id,
+                text,
+                at_ms,
+                repeat,
+            } => {
+                let found = worked(self.planner.reword(id, &text));
+                let old = self.planner.reminders.iter().find(|r| r.id == id);
+                if let (true, Some(at), Some(old)) = (found, at_ms, old) {
+                    let repeat = repeat.unwrap_or(old.repeat);
+                    self.planner.reschedule(id, at, repeat);
                 }
-            },
-            PlanOp::AddTodo { text } => match self.planner.add_todo(&text) {
-                Ok(_) => true,
-                Err(why) => {
-                    problem = Some(why);
-                    false
-                }
-            },
+                found
+            }
+            PlanOp::ClearFinished => {
+                let gone = self.planner.take_finished();
+                self.keep(gone)
+            }
+            PlanOp::PutBack => {
+                let back = std::mem::take(&mut self.removed);
+                let any = !back.is_empty();
+                self.planner.put_back(back);
+                any
+            }
             PlanOp::TodoDone { id, done } => self.planner.set_todo_done(id, done),
-            PlanOp::Remove { id } => self.planner.remove(id),
+            PlanOp::Remove { id } => {
+                let gone = self.planner.take(id);
+                self.keep(gone)
+            }
             PlanOp::Done { id } => self.planner.done(id, now_ms, &TimeZone::system()),
             PlanOp::Snooze { id, minutes } => self.planner.snooze(id, now_ms, minutes),
         };
@@ -243,16 +301,100 @@ impl Plans {
                 .iter()
                 .map(|r| ReminderView {
                     id: r.id,
+                    kind: r.kind,
                     text: r.text.clone(),
                     at_ms: r.at_ms(),
+                    repeat: r.repeat,
                     every: r.repeat.text(r.due_ms, &TimeZone::system()),
                     ringing: r.is_ringing(),
                 })
                 .collect(),
             todos: self.planner.todos.clone(),
             notes: self.planner.notes.clone(),
+            removed: (!self.removed.is_empty()).then(|| self.removed.name()),
             saved: memory.is_saved() && !memory.is_locked(),
             problem,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const HOUR: u64 = 3_600_000;
+    const NOW: u64 = 1_800_000_000_000;
+
+    /// Sends what the panel sends, as JSON, and gives back what it would show.
+    fn press(plans: &mut Plans, op: serde_json::Value) -> serde_json::Value {
+        let op = serde_json::from_value(op).expect("the panel's words are understood");
+        serde_json::to_value(plans.edit(&Memory::in_memory(), op, NOW)).unwrap()
+    }
+
+    #[test]
+    fn a_reminder_is_changed_from_the_panel() {
+        use serde_json::json;
+        let mut plans = Plans::open(&Memory::in_memory());
+        let view = press(
+            &mut plans,
+            json!({"type": "add", "text": "call mum", "atMs": NOW + HOUR, "repeat": "daily"}),
+        );
+        let id = &view["reminders"][0]["id"];
+        // Only the words: a snoozed one keeps its schedule.
+        press(
+            &mut plans,
+            json!({"type": "snooze", "id": id, "minutes": 10}),
+        );
+        let view = press(
+            &mut plans,
+            json!({"type": "change", "id": id, "text": "call dad", "atMs": null, "repeat": null}),
+        );
+        let shown = &view["reminders"][0];
+        assert_eq!(shown["text"], "call dad");
+        assert_eq!(shown["kind"], "reminder");
+        assert_eq!(shown["atMs"], NOW + 10 * 60_000);
+        assert_eq!(plans.planner.reminders[0].due_ms, NOW + HOUR);
+
+        let view = press(
+            &mut plans,
+            json!({"type": "change", "id": id, "text": "call dad", "atMs": NOW + 5 * HOUR,
+                "repeat": {"yearly": {"month": 1, "day": 15}}}),
+        );
+        let shown = &view["reminders"][0];
+        assert_eq!(shown["atMs"], NOW + 5 * HOUR);
+        assert_eq!(shown["repeat"], json!({"yearly": {"month": 1, "day": 15}}));
+
+        // No words: nothing changes, and it says why.
+        let view = press(
+            &mut plans,
+            json!({"type": "change", "id": id, "text": " ", "atMs": NOW + 9 * HOUR, "repeat": "once"}),
+        );
+        assert!(view["problem"].is_string());
+        assert_eq!(view["reminders"][0]["atMs"], NOW + 5 * HOUR);
+    }
+
+    #[test]
+    fn what_the_panel_removes_can_be_put_back_once() {
+        use serde_json::json;
+        let mut plans = Plans::open(&Memory::in_memory());
+        press(&mut plans, json!({"type": "addTodo", "text": "Milk"}));
+        let view = press(
+            &mut plans,
+            json!({"type": "addNote", "text": "The key is red"}),
+        );
+        assert_eq!(view["removed"], json!(null));
+        let todo = &view["todos"][0]["id"];
+        press(
+            &mut plans,
+            json!({"type": "todoDone", "id": todo, "done": true}),
+        );
+        let view = press(&mut plans, json!({"type": "clearFinished"}));
+        assert_eq!(view["removed"], "\u{201c}Milk\u{201d}");
+        assert_eq!(view["todos"], json!([]));
+        let view = press(&mut plans, json!({"type": "putBack"}));
+        assert_eq!(view["todos"][0]["done"], true);
+        assert_eq!(view["removed"], json!(null));
+        let view = press(&mut plans, json!({"type": "putBack"}));
+        assert_eq!(view["todos"].as_array().map(Vec::len), Some(1));
     }
 }

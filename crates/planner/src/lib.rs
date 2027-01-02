@@ -117,6 +117,46 @@ pub struct Planner {
     pub habits: times::Habits,
 }
 
+/// Things taken off the lists, with where they stood, so that they can be put back.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Removed {
+    reminders: Vec<Reminder>,
+    todos: Vec<(usize, Todo)>,
+    notes: Vec<(usize, Note)>,
+}
+
+impl Removed {
+    pub fn is_empty(&self) -> bool {
+        self.reminders.is_empty() && self.todos.is_empty() && self.notes.is_empty()
+    }
+
+    /// What was removed, in words: the thing itself, or how many.
+    pub fn name(&self) -> String {
+        let texts: Vec<&str> = (self.reminders.iter().map(|r| r.text.as_str()))
+            .chain(self.todos.iter().map(|(_, t)| t.text.as_str()))
+            .chain(self.notes.iter().map(|(_, n)| n.text.as_str()))
+            .collect();
+        match texts[..] {
+            [one] => format!("\u{201c}{one}\u{201d}"),
+            _ => format!("{} items", texts.len()),
+        }
+    }
+}
+
+/// Takes out what matches, remembering its place in the list.
+fn take_out<T>(list: &mut Vec<T>, matches: impl Fn(&T) -> bool) -> Vec<(usize, T)> {
+    let (mut out, mut kept) = (Vec::new(), Vec::new());
+    for (at, item) in std::mem::take(list).into_iter().enumerate() {
+        if matches(&item) {
+            out.push((at, item));
+        } else {
+            kept.push(item);
+        }
+    }
+    *list = kept;
+    out
+}
+
 /// Trims, joins lines and cuts to [`MAX_TEXT`] characters.
 fn tidy(text: &str) -> String {
     let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -215,6 +255,61 @@ impl Planner {
         self.todos.retain(|t| t.id != id);
         self.notes.retain(|n| n.id != id);
         before != count(self)
+    }
+
+    /// Like [`Planner::remove`], keeping what was removed.
+    pub fn take(&mut self, id: u64) -> Removed {
+        Removed {
+            reminders: take_out(&mut self.reminders, |r| r.id == id)
+                .into_iter()
+                .map(|(_, r)| r)
+                .collect(),
+            todos: take_out(&mut self.todos, |t| t.id == id),
+            notes: take_out(&mut self.notes, |n| n.id == id),
+        }
+    }
+
+    /// Takes every ticked-off to-do off the list.
+    pub fn take_finished(&mut self) -> Removed {
+        Removed {
+            todos: take_out(&mut self.todos, |t| t.done),
+            ..Removed::default()
+        }
+    }
+
+    /// Puts things back where they were. The lists may have changed meanwhile.
+    pub fn put_back(&mut self, removed: Removed) {
+        for r in removed.reminders {
+            if self.reminders.iter().all(|have| have.id != r.id) {
+                self.reminders.push(r);
+            }
+        }
+        self.reminders.sort_by_key(Reminder::at_ms);
+        for (at, t) in removed.todos {
+            self.todos.insert(at.min(self.todos.len()), t);
+        }
+        for (at, n) in removed.notes {
+            self.notes.insert(at.min(self.notes.len()), n);
+        }
+    }
+
+    /// Changes the words of a reminder, a to-do or a note.
+    pub fn reword(&mut self, id: u64, text: &str) -> Result<bool, String> {
+        let text = tidy(text);
+        if text.is_empty() {
+            return Err("it needs some words".into());
+        }
+        let old = (self.reminders.iter_mut().map(|r| (r.id, &mut r.text)))
+            .chain(self.todos.iter_mut().map(|t| (t.id, &mut t.text)))
+            .chain(self.notes.iter_mut().map(|n| (n.id, &mut n.text)))
+            .find(|(have, _)| *have == id);
+        Ok(match old {
+            Some((_, old)) => {
+                *old = text;
+                true
+            }
+            None => false,
+        })
     }
 
     pub fn set_todo_done(&mut self, id: u64, done: bool) -> bool {
@@ -449,6 +544,55 @@ mod tests {
         assert!(p.todos[0].done);
         assert!(p.remove(id));
         assert!(!p.remove(id));
+    }
+
+    #[test]
+    fn what_was_removed_goes_back_to_its_place() {
+        let mut p = Planner::new();
+        let ids: Vec<u64> = ["milk", "eggs", "bread"]
+            .map(|t| p.add_todo(t).unwrap())
+            .to_vec();
+        let before = p.todos.clone();
+        let gone = p.take(ids[1]);
+        assert_eq!(gone.name(), "\u{201c}eggs\u{201d}");
+        assert_eq!(p.todos.len(), 2);
+        p.put_back(gone);
+        assert_eq!(p.todos, before);
+
+        p.set_todo_done(ids[0], true);
+        p.set_todo_done(ids[2], true);
+        let before = p.todos.clone();
+        let gone = p.take_finished();
+        assert_eq!(gone.name(), "2 items");
+        assert_eq!(p.todos.len(), 1);
+        p.put_back(gone);
+        assert_eq!(p.todos, before);
+        assert!(p.take(999).is_empty());
+
+        // Shorter than it was: the end will do.
+        let gone = p.take(ids[2]);
+        p.remove(ids[0]);
+        p.remove(ids[1]);
+        p.put_back(gone);
+        assert_eq!(p.todos[0].text, "bread");
+    }
+
+    #[test]
+    fn rewording_keeps_the_time() {
+        let mut p = Planner::new();
+        let id = p
+            .add(Kind::Reminder, "call mum", MIN, Repeat::Daily)
+            .unwrap();
+        assert_eq!(p.reword(id, "  call \n dad "), Ok(true));
+        assert_eq!(
+            (p.reminders[0].text.as_str(), p.reminders[0].due_ms),
+            ("call dad", MIN)
+        );
+        assert!(p.reword(id, " ").is_err());
+        assert_eq!(p.reword(999, "x"), Ok(false));
+        let note = p.add_note("the key is blue").unwrap();
+        assert_eq!(p.reword(note, "the key is red"), Ok(true));
+        assert_eq!(p.notes[0].text, "the key is red");
     }
 
     #[test]

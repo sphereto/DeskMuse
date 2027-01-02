@@ -16,6 +16,8 @@ export interface Item {
   /** "more" switches rings; anything else is sent to the app. */
   id: string;
   name: string;
+  /** What fits on the ring's slice, where the name is too long. */
+  short?: string;
   icon: IconName;
   /** Present for on/off items. */
   on?: boolean;
@@ -64,7 +66,7 @@ function ringItems(ring: Ring, state: { listening: boolean; muted: boolean; quit
     { id: "mic", name: state.listening ? "Stop mic" : "Mic", icon: "mic", on: state.listening },
     { id: "history", name: "History", icon: "history" },
     { id: "plans", name: "Plans", icon: "plans" },
-    { id: "mute", name: state.muted ? "Unmute voice" : "Mute voice", icon: state.muted ? "muted" : "speaker", on: state.muted },
+    { id: "mute", name: state.muted ? "Unmute voice" : "Mute voice", short: state.muted ? "Unmute" : "Mute", icon: state.muted ? "muted" : "speaker", on: state.muted },
     { id: "more", name: "More", icon: "more" },
   ];
 }

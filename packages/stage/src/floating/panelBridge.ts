@@ -67,11 +67,13 @@ function demoBridge(): PanelBridge {
   const hour = 3_600_000;
   const plans: PlansView = {
     saved: true,
+    removed: null,
     problem: null,
     reminders: [
-      { id: 1, text: "Stretch", atMs: Date.now() - 60_000, every: "", ringing: true },
-      { id: 2, text: "Call Mom", atMs: Date.now() + 3 * hour, every: "", ringing: false },
-      { id: 3, text: "Drink water", atMs: Date.now() + 20 * hour, every: "every day", ringing: false },
+      { id: 7, kind: "timer", text: "Tea", atMs: Date.now() + 245_000, repeat: "once", every: "", ringing: false },
+      { id: 1, kind: "reminder", text: "Stretch", atMs: Date.now() - 60_000, repeat: "once", every: "", ringing: true },
+      { id: 2, kind: "reminder", text: "Call Mom", atMs: Date.now() + 3 * hour, repeat: "once", every: "", ringing: false },
+      { id: 3, kind: "reminder", text: "Drink water", atMs: Date.now() + 20 * hour, repeat: "daily", every: "every day", ringing: false },
     ],
     todos: [
       { id: 4, text: "Milk", done: false },
