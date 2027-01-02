@@ -49,7 +49,8 @@ pub struct ReminderView {
     id: u64,
     text: String,
     at_ms: u64,
-    repeat: Repeat,
+    /// "every other day". Empty for a one-off.
+    every: String,
     ringing: bool,
 }
 
@@ -115,7 +116,7 @@ impl Plans {
     /// How long until something needs saying.
     pub fn until_next(&self, now_ms: u64) -> Option<Duration> {
         self.planner
-            .next_ring_ms()
+            .next_ring_ms(&TimeZone::system())
             .map(|at| Duration::from_millis(at.saturating_sub(now_ms)))
     }
 
@@ -125,7 +126,7 @@ impl Plans {
 
     /// Whatever has come due. Each call counts as having said it.
     pub fn ring(&mut self, memory: &Memory, now_ms: u64) -> Option<Due> {
-        let due = self.planner.ring(now_ms);
+        let due = self.planner.ring(now_ms, &TimeZone::system());
         self.save_if(memory, !due.is_empty());
         Self::describe(&due, now_ms)
     }
@@ -241,7 +242,7 @@ impl Plans {
                     id: r.id,
                     text: r.text.clone(),
                     at_ms: r.at_ms(),
-                    repeat: r.repeat,
+                    every: r.repeat.text(r.due_ms, &TimeZone::system()),
                     ringing: r.is_ringing(),
                 })
                 .collect(),

@@ -45,6 +45,17 @@ She always says the time back, and says so when she guessed what it depends on.
 | `this weekend` | Saturday, 9:00 AM |
 | `in the afternoon` / `in the evening` / `tonight` | 3:00 / 7:00 / 8:00 PM |
 
+## Repeats
+
+`every day`, `every weekday`, `every weekend`, `every monday and thursday`, `every other day`, `every 3 weeks`,
+`every month`, `on the last day of every month`, `every year on march 3rd`, `every 30 minutes`,
+`every hour from 9 to 5`.
+
+- The 29th to 31st become the last day of a shorter month.
+- Something that repeats within the day keeps to your waking hours (7 AM to 10:30 PM until you tell her yours), and goes
+  on without waiting for an answer.
+- `at 8, 12 and 6` makes three reminders, and `cancel that` takes off all three.
+
 An alarm is never set to a time she made up: `wake me up in the morning` gets a question.
 
 ## How it works
@@ -62,5 +73,4 @@ An alarm is never set to a time she made up: `wake me up in the morning` gets a 
 - The chat window does not open over a full-screen app. She still says it.
 - Only English. Wordings she does not know are ordinary talk, or go to the AI if you connected one
   ([M4c](m4c-loose-phrasing.md)).
-- One time for each reminder, and repeats only every day, every weekday or every week. She says so when asked for more.
 - A custom clip for the wave goes in `reaction.alert.vrma`.

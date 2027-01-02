@@ -67,7 +67,11 @@ impl Reminder {
     }
 
     /// When she next has something to say about it, if ever.
-    fn next_ring_ms(&self) -> Option<u64> {
+    fn next_ring_ms(&self, zone: &TimeZone) -> Option<u64> {
+        // "Every 30 minutes" goes on without an answer: the next one takes the place of the last.
+        if self.rung > 0 && matches!(self.repeat, Repeat::Minutes { .. }) {
+            return self.repeat.next_after(self.due_ms, self.rung_ms, zone);
+        }
         let (every, times) = match self.kind {
             Kind::Alarm => (ALARM_NAG_MS, ALARM_TIMES),
             Kind::Reminder | Kind::Timer => (NAG_MS, NAG_TIMES),
@@ -196,10 +200,13 @@ impl Planner {
     }
 
     /// The reminders she should say now. Each call that returns one counts as having said it.
-    pub fn ring(&mut self, now_ms: u64) -> Vec<Reminder> {
+    pub fn ring(&mut self, now_ms: u64, zone: &TimeZone) -> Vec<Reminder> {
         let mut said = Vec::new();
         for r in &mut self.reminders {
-            if r.next_ring_ms().is_some_and(|at| at <= now_ms) {
+            if let Some(at) = r.next_ring_ms(zone).filter(|at| *at <= now_ms) {
+                if r.rung > 0 && matches!(r.repeat, Repeat::Minutes { .. }) {
+                    (r.due_ms, r.snoozed_ms, r.rung) = (at, None, 0);
+                }
                 r.rung += 1;
                 r.rung_ms = now_ms;
                 said.push(r.clone());
@@ -209,17 +216,17 @@ impl Planner {
     }
 
     /// The next moment [`Planner::ring`] will have something.
-    pub fn next_ring_ms(&self) -> Option<u64> {
+    pub fn next_ring_ms(&self, zone: &TimeZone) -> Option<u64> {
         self.reminders
             .iter()
-            .filter_map(Reminder::next_ring_ms)
+            .filter_map(|r| r.next_ring_ms(zone))
             .min()
     }
 
     /// After a restart, anything still waiting is worth saying again.
     pub fn restart(&mut self) {
         for r in &mut self.reminders {
-            if r.is_ringing() {
+            if r.is_ringing() && !matches!(r.repeat, Repeat::Minutes { .. }) {
                 r.snoozed_ms = Some(r.rung_ms);
                 r.rung = 0;
             }
@@ -327,13 +334,13 @@ mod tests {
         let id = p
             .add(Kind::Reminder, "  call\n mom ", 10 * MIN, Repeat::Once)
             .unwrap();
-        assert_eq!(p.ring(9 * MIN), []);
-        assert_eq!(p.next_ring_ms(), Some(10 * MIN));
-        assert_eq!(p.ring(10 * MIN)[0].text, "call mom");
-        assert_eq!(p.ring(11 * MIN), []);
-        assert_eq!(p.ring(15 * MIN).len(), 1);
-        assert_eq!(p.ring(20 * MIN).len(), 1);
-        assert_eq!(p.ring(60 * MIN), []);
+        assert_eq!(p.ring(9 * MIN, &utc()), []);
+        assert_eq!(p.next_ring_ms(&utc()), Some(10 * MIN));
+        assert_eq!(p.ring(10 * MIN, &utc())[0].text, "call mom");
+        assert_eq!(p.ring(11 * MIN, &utc()), []);
+        assert_eq!(p.ring(15 * MIN, &utc()).len(), 1);
+        assert_eq!(p.ring(20 * MIN, &utc()).len(), 1);
+        assert_eq!(p.ring(60 * MIN, &utc()), []);
         assert!(p.reminders[0].is_ringing());
         assert!(p.done(id, 61 * MIN, &utc()));
         assert!(p.reminders.is_empty());
@@ -345,10 +352,10 @@ mod tests {
         let id = p
             .add(Kind::Reminder, "stretch", DAY, Repeat::Daily)
             .unwrap();
-        p.ring(DAY);
+        p.ring(DAY, &utc());
         p.snooze(id, DAY, 10);
-        assert_eq!(p.ring(DAY + 9 * MIN), []);
-        assert_eq!(p.ring(DAY + 10 * MIN).len(), 1);
+        assert_eq!(p.ring(DAY + 9 * MIN, &utc()), []);
+        assert_eq!(p.ring(DAY + 10 * MIN, &utc()).len(), 1);
         p.done(id, DAY + 11 * MIN, &utc());
         assert_eq!(p.reminders[0].due_ms, 2 * DAY);
         assert!(!p.reminders[0].is_ringing());
@@ -358,7 +365,7 @@ mod tests {
     fn missed_repeats_ring_once_and_move_to_the_future() {
         let mut p = Planner::new();
         let id = p.add(Kind::Reminder, "water", DAY, Repeat::Daily).unwrap();
-        assert_eq!(p.ring(5 * DAY + MIN).len(), 1);
+        assert_eq!(p.ring(5 * DAY + MIN, &utc()).len(), 1);
         p.done(id, 5 * DAY + MIN, &utc());
         assert_eq!(p.reminders[0].due_ms, 6 * DAY);
     }
@@ -368,11 +375,34 @@ mod tests {
         let mut p = Planner::new();
         p.add(Kind::Reminder, "tea", MIN, Repeat::Once).unwrap();
         for t in [1, 6, 11] {
-            p.ring(t * MIN);
+            p.ring(t * MIN, &utc());
         }
         let mut again = Planner::from_json(&p.to_json()).unwrap();
         again.restart();
-        assert_eq!(again.ring(100 * MIN).len(), 1);
+        assert_eq!(again.ring(100 * MIN, &utc()).len(), 1);
+    }
+
+    #[test]
+    fn every_half_hour_goes_on_unanswered_and_keeps_quiet_at_night() {
+        let mut p = Planner::new();
+        let repeat = Repeat::Minutes {
+            every: 30,
+            from: 8 * 60,
+            to: 22 * 60,
+        };
+        p.add(Kind::Reminder, "water", DAY + 9 * 60 * MIN, repeat)
+            .unwrap();
+        let rang: Vec<u64> = (DAY / MIN..2 * DAY / MIN + 9 * 60)
+            .filter(|m| !p.ring(m * MIN, &utc()).is_empty())
+            .map(|m| m - DAY / MIN)
+            .collect();
+        assert_eq!(rang[..3], [540, 570, 600]);
+        assert!(rang.iter().all(|m| (480..=1320).contains(&(m % 1440))));
+        assert!(
+            rang.contains(&(1440 + 480)),
+            "it starts again in the morning"
+        );
+        assert_eq!(p.reminders.len(), 1);
     }
 
     #[test]
@@ -397,7 +427,9 @@ mod tests {
     fn an_alarm_calls_every_minute_and_gives_up_in_the_end() {
         let mut p = Planner::new();
         p.add(Kind::Alarm, "Alarm", MIN, Repeat::Once).unwrap();
-        let calls = (1..60).filter(|m| !p.ring(m * MIN).is_empty()).count();
+        let calls = (1..60)
+            .filter(|m| !p.ring(m * MIN, &utc()).is_empty())
+            .count();
         assert_eq!(calls, ALARM_TIMES as usize);
         assert!(Planner::from_json(&p.to_json()).is_some());
     }

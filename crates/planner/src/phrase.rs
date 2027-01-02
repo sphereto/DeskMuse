@@ -3,8 +3,8 @@
 //! match is ordinary talk. What a time means is worked out in `times`.
 
 use crate::times::{
-    Found, Guess, Habit, Habits, Here, Said, Words, clock, count, duration, find, number, said_at,
-    several, unit_ms,
+    Found, Guess, Habit, Habits, Here, Said, Words, clock, count, duration, find, in_a_row, number,
+    said_at, unit_ms,
 };
 use crate::when::Repeat;
 use jiff::tz::TimeZone;
@@ -20,6 +20,8 @@ pub enum Request {
         /// What the time was worked out from, if it was not said outright.
         guess: Option<Guess>,
     },
+    /// The same thing at several times: each a `Remind`.
+    Many(Vec<Request>),
     Timer {
         text: String,
         due_ms: u64,
@@ -64,10 +66,6 @@ pub struct Wanted {
 pub const ASK_WHEN: &str = "When should I remind you? Try \u{201c}in 10 minutes\u{201d}, \u{201c}at 5pm\u{201d} or \u{201c}after dinner\u{201d}.";
 pub const ASK_WHEN_ALARM: &str = "When should I wake you? Try \u{201c}at 7\u{201d}.";
 pub const ASK_WHAT: &str = "What should I remind you about?";
-const TOO_OFTEN: &str =
-    "I can\u{2019}t repeat something within a day yet. I can do every day at a set time.";
-const TOO_MANY: &str = "One time for each reminder, please. Tell me the first, then the next one.";
-const ONLY_THESE: &str = "So far I can repeat something every day, every weekday or every week.";
 pub(crate) const DEFAULT_SNOOZE: u32 = 10;
 
 /// Words that say nothing about what the reminder is for, at its start and its end.
@@ -651,7 +649,39 @@ pub fn parse_for(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> O
     if let Some(request) = change(&w, i) {
         return Some(request);
     }
+    if let Some(many) = many(&w, i, &here) {
+        return Some(many);
+    }
     remind(&w, i, &here)
+}
+
+/// "Remind me at 8, 12 and 6 to take my pills": worked out one time after the other.
+fn many(w: &Words, i: usize, here: &Here) -> Option<Request> {
+    // Commas in a list of times or days stand for "and".
+    let listable = |n: usize| {
+        let word = w.at(n);
+        word.starts_with(|c: char| c.is_ascii_digit()) || said_at(w, n, false).is_some()
+    };
+    let mut plain: Vec<&str> = Vec::new();
+    for n in i..w.raw.len() {
+        plain.push(w.raw[n]);
+        if w.raw[n].ends_with(',') && w.at(n + 1) != "and" && listable(n) && listable(n + 1) {
+            plain.push("and");
+        }
+    }
+    let text = plain.join(" ");
+    let w = Words::new(&text);
+    let (items, (from, to)) = in_a_row(&w, 0, w.low.len())?;
+    let all: Option<Vec<Request>> = items
+        .iter()
+        .map(|item| {
+            let one = [&w.raw[..from], &[item.as_str()], &w.raw[to..]]
+                .concat()
+                .join(" ");
+            remind(&Words::new(&one), 0, here).filter(|r| matches!(r, Request::Remind { .. }))
+        })
+        .collect();
+    Some(Request::Many(all?))
 }
 
 /// Reminders and alarms, in any of these orders: "remind me after dinner to call mum", "after dinner, remind me to call
@@ -704,28 +734,6 @@ fn remind(w: &Words, i: usize, here: &Here) -> Option<Request> {
         }
         (i, stop, false, None)
     };
-    if !alarm && w.any(start, &["every hour", "hourly"]).is_some()
-        || (w.at(start) == "every" && duration(w, start + 1).is_some())
-    {
-        return Some(Request::Unclear(TOO_OFTEN));
-    }
-    let rare = |n: usize| {
-        let next = w.any(n, &["every other", "every second"]);
-        let counted = || Some(count(w, w.any(n, &["every"])?)?.1);
-        let unit = [
-            "day", "days", "week", "weeks", "month", "months", "year", "years",
-        ];
-        next.or_else(counted)
-            .is_some_and(|at| unit.contains(&w.at(at)))
-            || w.any(n, &["every month", "monthly", "every year", "yearly"])
-                .is_some()
-    };
-    if (start..stop).any(rare) {
-        return Some(Request::Unclear(ONLY_THESE));
-    }
-    if several(w, start, stop) {
-        return Some(Request::Unclear(TOO_MANY));
-    }
     if said.is_none() && alarm {
         // "For 7" means "at 7" after "set an alarm".
         said = w
@@ -752,7 +760,8 @@ fn remind(w: &Words, i: usize, here: &Here) -> Option<Request> {
             || w.any(
                 start,
                 &[
-                    "to", "about", "in", "at", "that", "on", "later", "tomorrow", "every",
+                    "to", "about", "in", "at", "that", "on", "later", "after", "before",
+                    "tomorrow", "every",
                 ],
             )
             .is_some()
@@ -991,19 +1000,160 @@ mod tests {
     }
 
     #[test]
-    fn what_she_cannot_do_is_said_and_not_guessed() {
-        for text in [
-            "remind me every 30 minutes to drink water",
-            "remind me every other day to run",
-            "remind me every month to pay rent",
-            "remind me at 5 and 7 to take pills",
-            "remind me on monday and thursday at 6 to train",
+    fn repeats_of_every_kind() {
+        for (said, meant) in [
+            (
+                "remind me every month to pay rent",
+                "pay rent | on the 23rd of every month | 23 Jan 09:00",
+            ),
+            (
+                "remind me to pay rent on the 1st of every month",
+                "pay rent | on the 1st of every month | 1 Jan 09:00",
+            ),
+            (
+                "remind me to pay rent every month on the 1st at noon",
+                "pay rent | on the 1st of every month | 1 Jan 12:00",
+            ),
+            (
+                "remind me on the first of every month to pay rent",
+                "pay rent | on the 1st of every month | 1 Jan 09:00",
+            ),
+            (
+                "remind me on the last day of every month at 5pm to send invoices",
+                "send invoices | on the last day of every month | 31 Dec 17:00",
+            ),
+            (
+                "remind me every 15th to pay rent",
+                "pay rent | on the 15th of every month | 15 Jan 09:00",
+            ),
+            (
+                "remind me every year on march 3rd to buy a cake",
+                "buy a cake | every year on 3 March | 3 Mar 09:00",
+            ),
+            (
+                "remind me to walk the dog every other day at 6",
+                "walk the dog | every other day | 23 Dec 18:00",
+            ),
+            (
+                "remind me every 3 days to water the plants",
+                "water the plants | every 3 days | 24 Dec 09:00",
+            ),
+            (
+                "remind me every other friday at 5 to do the laundry",
+                "do the laundry | every other week | 25 Dec 17:00",
+            ),
+            (
+                "remind me every two weeks to vacuum",
+                "vacuum | every other week | 24 Dec 09:00",
+            ),
+            (
+                "remind me every monday and thursday at 6 to train",
+                "train | every Monday and Thursday | 24 Dec 18:00",
+            ),
+            (
+                "remind me on mondays, wednesdays and fridays at 7am to run",
+                "run | every Monday, Wednesday and Friday | 25 Dec 07:00",
+            ),
+            (
+                "remind me every weekend to call Jo",
+                "call Jo | every Saturday and Sunday | 26 Dec 09:00",
+            ),
+            (
+                "remind me every 30 minutes to drink water",
+                "drink water | every 30 minutes from 7:00 AM to 10:30 PM | 23 Dec 15:30",
+            ),
+            (
+                "remind me every hour from 9 to 5 to stretch",
+                "stretch | every hour from 9:00 AM to 5:00 PM | 23 Dec 16:00",
+            ),
+            (
+                "remind me to drink water every 2 hours",
+                "drink water | every 2 hours from 7:00 AM to 10:30 PM | 23 Dec 17:00",
+            ),
+            (
+                "remind me on christmas to call Jo",
+                "call Jo |  | 25 Dec 09:00",
+            ),
+            (
+                "remind me to buy a gift before christmas",
+                "buy a gift |  | 24 Dec 09:00",
+            ),
+            (
+                "remind me before friday to call Jo",
+                "call Jo |  | 24 Dec 09:00",
+            ),
         ] {
-            let got = parse(text, now(), &zone());
-            assert!(matches!(got, Some(Request::Unclear(_))), "{text}: {got:?}");
+            let got = match parse(said, now(), &zone()) {
+                Some(Request::Remind {
+                    text,
+                    due_ms,
+                    repeat,
+                    ..
+                }) => {
+                    let when = crate::when::local(due_ms, &zone()).unwrap();
+                    let when = when.strftime("%-d %b %H:%M");
+                    format!("{text} | {} | {when}", repeat.text(due_ms, &zone()))
+                }
+                other => format!("{other:?}"),
+            };
+            assert_eq!(got, meant, "{said}");
         }
+    }
+
+    #[test]
+    fn several_times_at_once() {
+        for (said, text, times) in [
+            (
+                "remind me at 5 and 7 to take pills",
+                "take pills",
+                "today at 5:00 PM, today at 7:00 PM",
+            ),
+            (
+                "remind me to take pills at 8am, 12 and 6pm",
+                "take pills",
+                "tomorrow at 8:00 AM, tomorrow at 12:00 PM, today at 6:00 PM",
+            ),
+            (
+                "remind me every day at 9am and 9pm to take pills",
+                "take pills",
+                "tomorrow at 9:00 AM, today at 9:00 PM",
+            ),
+            (
+                "remind me on friday and sunday at 6 to call",
+                "call",
+                "Friday at 6:00 PM, Sunday at 6:00 PM",
+            ),
+        ] {
+            let Some(Request::Many(all)) = parse(said, now(), &zone()) else {
+                panic!("{said}: {:?}", parse(said, now(), &zone()));
+            };
+            let got: Vec<String> = all
+                .iter()
+                .map(|r| match r {
+                    Request::Remind {
+                        text: t, due_ms, ..
+                    } if t == text => when_text(*due_ms, now(), &zone()),
+                    other => format!("{other:?}"),
+                })
+                .collect();
+            assert_eq!(got.join(", "), times, "{said}");
+        }
+        // One time, and an "and" that belongs to the thing itself.
+        for said in [
+            "remind me to buy eggs and milk at 5",
+            "remind me to call mum at 5 and dad",
+        ] {
+            assert!(
+                matches!(parse(said, now(), &zone()), Some(Request::Remind { .. })),
+                "{said}"
+            );
+        }
+    }
+
+    #[test]
+    fn what_she_cannot_place_is_asked_about() {
         for text in [
-            "remind me to buy a gift before christmas",
+            "remind me after the match to call Jo",
             "remind me to prepare for tomorrow",
             "remind me this morning to lock the door",
             "wake me up in the morning",

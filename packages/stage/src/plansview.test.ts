@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dueSoon, plansWhen } from "./plansview";
+import { dueSoon, plansWhen, repeatFrom } from "./plansview";
 
 const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
 
@@ -7,9 +7,15 @@ describe("the Plans panel", () => {
   it("says when in everyday words", () => {
     const now = at(23, 15);
     expect(plansWhen(at(23, 17), now)).toBe("Today 5:00 PM");
-    expect(plansWhen(at(24, 9), now, "daily")).toBe("Tomorrow 9:00 AM · every day");
+    expect(plansWhen(at(24, 9), now, "every day")).toBe("Tomorrow 9:00 AM · every day");
     expect(plansWhen(at(22, 9), now)).toBe("Yesterday 9:00 AM");
     expect(plansWhen(at(30, 14), now)).toMatch(/^Wed.*30 Dec.* 2:00 PM$/);
+  });
+
+  it("repeats monthly on the day that was picked", () => {
+    expect(repeatFrom("monthly", at(31, 9))).toEqual({ monthly: 31 });
+    expect(repeatFrom("daily", at(31, 9))).toBe("daily");
+    expect(repeatFrom("anything else", at(31, 9))).toBe("once");
   });
 
   it("starts the time box on a round five minutes, rolling into the next day", () => {

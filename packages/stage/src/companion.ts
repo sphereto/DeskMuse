@@ -480,7 +480,7 @@ async function setUpPlans(): Promise<void> {
       ),
     );
     const list = waiting.map((r) =>
-      row(r.text, plansWhen(r.atMs, now, r.repeat), [["Delete", { type: "remove", id: r.id }]]),
+      row(r.text, plansWhen(r.atMs, now, r.every), [["Delete", { type: "remove", id: r.id }]]),
     );
     $<HTMLUListElement>("reminders").replaceChildren(...(list.length ? list : [empty("Nothing coming up.")]));
     const todos = view.todos.map((t) => {

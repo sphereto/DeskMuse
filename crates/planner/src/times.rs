@@ -2,7 +2,7 @@
 //!
 //! Everything here is rules. A time that had to be guessed ("after dinner") says so, and she always says the time back.
 
-use crate::when::{Repeat, days_after, instant, is_weekend, local};
+use crate::when::{Repeat, clamped, day_bit, days_after, instant, is_weekend, local, within_day};
 use jiff::civil::{Date, Time as ClockTime, Weekday};
 use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
@@ -295,7 +295,10 @@ pub(crate) fn clock(w: &Words, i: usize) -> Option<(Clock, usize)> {
             end,
         ));
     }
-    let next = w.any(next, &["minutes", "mins"]).unwrap_or(next);
+    let spelled = w.any(next, &["minutes", "mins"]);
+    // "9 to 5" is a working day, not nine minutes to five.
+    let minutes = minutes.filter(|n| n % 5 == 0 || spelled.is_some());
+    let next = spelled.unwrap_or(next);
     if let Some(minutes @ 1..=59) = minutes
         && let Some(hour_at) = w.any(next, &["past", "after", "to"])
         && (w.at(next) != "after" || w.at(i).contains("quarter") || w.at(i) == "half")
@@ -320,6 +323,11 @@ pub(crate) fn clock(w: &Words, i: usize) -> Option<(Clock, usize)> {
             end,
         ));
     }
+    digital(w, i)
+}
+
+/// "5", "5pm", "5:30", "17:00", "5 o'clock".
+fn digital(w: &Words, i: usize) -> Option<(Clock, usize)> {
     let mut word = w
         .at(i)
         .trim_end_matches("ish")
@@ -481,6 +489,29 @@ type Meaning = fn(&mut Day);
 
 /// "tomorrow", "on friday", "every day", "in the evening", "on the 15th"... at `i`.
 fn day_words(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
+    if let Some(end) = repeats(w, i, day) {
+        return Some(end);
+    }
+    // "Before christmas", "before friday": the day before it.
+    if w.at(i) == "before" {
+        let mut next = Day::default();
+        let end = day_words(w, i + 1, &mut next).filter(|_| next.repeat.is_none())?;
+        if let Some(wd) = next.weekday {
+            day.weekday = Some(wd.previous());
+        } else {
+            let (number, month) = next.date?;
+            day.date = Some(match (number, month) {
+                (2.., _) => (number - 1, month),
+                // A leap year makes no difference to a day's warning.
+                (_, Some(m)) => {
+                    let m = if m == 1 { 12 } else { m - 1 };
+                    (clamped(2027, m, 31)?.day(), Some(m))
+                }
+                _ => return None,
+            });
+        }
+        return Some(end);
+    }
     const SIMPLE: [(&str, Meaning); 15] = [
         ("every weekday", |d| d.repeat = Some(Repeat::Weekdays)),
         ("on weekdays", |d| d.repeat = Some(Repeat::Weekdays)),
@@ -558,10 +589,180 @@ fn day_words(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
     }
 }
 
+/// A repeat still to be filled in from the day it starts on.
+const MONTHLY: Repeat = Repeat::Monthly(0);
+const YEARLY: Repeat = Repeat::Yearly { month: 0, day: 0 };
+
+/// "every other day", "every month on the 1st", "every monday and thursday", "every 30 minutes".
+fn repeats(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
+    if let Some(end) = w.any(
+        i,
+        &[
+            "of every month",
+            "of each month",
+            "every month",
+            "each month",
+            "monthly",
+        ],
+    ) {
+        day.repeat = Some(MONTHLY);
+        return Some(end);
+    }
+    if let Some(end) = w.any(
+        i,
+        &[
+            "of every year",
+            "every year",
+            "each year",
+            "yearly",
+            "annually",
+            "once a year",
+        ],
+    ) {
+        day.repeat = Some(YEARLY);
+        return Some(end);
+    }
+    if let Some(end) = w.any(
+        i,
+        &["every weekend", "on weekends", "at weekends", "weekends"],
+    ) {
+        day.repeat = Some(Repeat::Days(0b110_0000));
+        return Some(end);
+    }
+    let minutes = |every| Repeat::Minutes {
+        every,
+        from: 0,
+        to: 0,
+    };
+    if w.at(i) == "hourly" {
+        day.repeat = Some(minutes(60));
+        return Some(i + 1);
+    }
+    // "On mondays and thursdays", "every monday, wednesday and friday".
+    let from = w.any(i, &["every", "each", "on"]).unwrap_or(i);
+    let (mut days, mut end, mut plural) = (0u8, from, false);
+    while let Some(found) = weekday(w.at(end).trim_end_matches('s')) {
+        days |= day_bit(found);
+        plural |= w.at(end).ends_with('s');
+        end += 1;
+        let next = w.any(end, &["and on", "and every", "and"]).unwrap_or(end);
+        if weekday(w.at(next).trim_end_matches('s')).is_none() {
+            break;
+        }
+        end = next;
+    }
+    if days.count_ones() > 1 && (plural || matches!(w.at(i), "every" | "each")) {
+        day.repeat = Some(Repeat::Days(days));
+        return Some(end);
+    }
+    let every = w.any(i, &["every", "each"])?;
+    if let Some(n) = day_number(w.at(every), false) {
+        // "Every 15th", "every 3rd of march".
+        day.date = Some((n, None));
+        day.repeat = Some(MONTHLY);
+        return Some(w.any(every + 1, &["of the month"]).unwrap_or(every + 1));
+    }
+    if month(w.at(every)).is_some() {
+        let end = calendar_day(w, every, day)?;
+        day.repeat = Some(YEARLY);
+        return Some(end);
+    }
+    let (n, unit) = match w.any(every, &["other", "second"]) {
+        Some(next) => (2, next),
+        None if w.at(every) == "half" => {
+            let end = w.any(every, &["half an hour", "half hour"])?;
+            day.repeat = Some(minutes(30));
+            return Some(end);
+        }
+        None => count(w, every).unwrap_or((1, every)),
+    };
+    let word = w.at(unit);
+    day.repeat = Some(match word {
+        "day" | "days" if n > 1 => Repeat::EveryDays(n.min(366)),
+        "week" | "weeks" if n > 1 => Repeat::EveryDays(n.min(52) * 7),
+        "week" => Repeat::Weekly,
+        _ if weekday(word).is_some() && n == 2 => {
+            day.weekday = weekday(word);
+            Repeat::EveryDays(14)
+        }
+        _ => {
+            let (ms, end) = duration(w, every)
+                .or_else(|| Some((unit_ms(word)?.checked_mul(u64::from(n))?, unit + 1)))?;
+            let every = u32::try_from(ms / 60_000).ok()?;
+            if !(1..DAY_MIN).contains(&every) {
+                return None;
+            }
+            day.repeat = Some(minutes(every));
+            return Some(end);
+        }
+    });
+    Some(unit + 1)
+}
+
+/// The same date every year, by name. Apostrophes are gone by now ("new year's eve").
+pub(crate) fn holiday(w: &Words, i: usize) -> Option<((i8, i8), usize)> {
+    const DAYS: [(&str, (i8, i8)); 13] = [
+        ("christmas eve", (24, 12)),
+        ("christmas day", (25, 12)),
+        ("christmas", (25, 12)),
+        ("xmas", (25, 12)),
+        ("boxing day", (26, 12)),
+        ("new years eve", (31, 12)),
+        ("new year eve", (31, 12)),
+        ("new years day", (1, 1)),
+        ("new years", (1, 1)),
+        ("new year", (1, 1)),
+        ("valentines day", (14, 2)),
+        ("valentines", (14, 2)),
+        ("halloween", (31, 10)),
+    ];
+    DAYS.iter()
+        .find_map(|(name, on)| Some((*on, w.starts(i, name)?)))
+}
+
+/// "first" to "tenth".
+fn spelled_day(word: &str) -> Option<i8> {
+    const NAMES: [&str; 10] = [
+        "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth",
+        "tenth",
+    ];
+    let index = NAMES.iter().position(|n| *n == word)?;
+    i8::try_from(index + 1).ok()
+}
+
 /// "on the 15th", "march 3rd", "on 3 march", "the 3rd of march".
 fn calendar_day(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
-    let on = w.any(i, &["on", "by"]);
+    let on = w
+        .any(i, &["on", "by", "at"])
+        .or((i > 0 && w.at(i - 1) == "before").then_some(i));
     let start = on.unwrap_or(i);
+    // "Buy a christmas card" is not a day, "on christmas" is.
+    if on.is_some()
+        && let Some(((number, month), end)) = holiday(w, start)
+    {
+        day.date = Some((number, Some(month)));
+        return Some(end);
+    }
+    let of_month = |at: usize| {
+        let end = w.any(at, &["of the month", "of every month", "of each month"])?;
+        Some((end, w.at(at + 1) != "the"))
+    };
+    if on.is_some()
+        && let Some(next) = w.any(start, &["the last day", "the last"])
+        && let Some((end, every)) = of_month(next)
+    {
+        day.date = Some((31, None));
+        day.repeat = every.then_some(MONTHLY).or(day.repeat);
+        return Some(end);
+    }
+    if on.is_some()
+        && let Some(n) = w.any(start, &["the"]).and_then(|at| spelled_day(w.at(at)))
+        && let Some((end, every)) = of_month(start + 2)
+    {
+        day.date = Some((n, None));
+        day.repeat = every.then_some(MONTHLY).or(day.repeat);
+        return Some(end);
+    }
     if let Some(m) = month(w.at(start))
         && let Some(n) = day_number(w.at(start + 1), true)
     {
@@ -579,7 +780,7 @@ fn calendar_day(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
     // "The 15th" on its own could be anything; "on the 15th" is a day.
     on?;
     day.date = Some((day_number(w.at(at), false)?, None));
-    Some(at + 1)
+    Some(w.any(at + 1, &["of the month"]).unwrap_or(at + 1))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -677,10 +878,12 @@ pub struct Said {
     hour: Option<Hour>,
     /// "In 10 minutes".
     length_ms: Option<u64>,
+    /// "From 9 to 5", for something that repeats within the day.
+    window: Option<(u32, u32)>,
 }
 
 /// Where a time was said.
-type Span = (usize, usize);
+pub(crate) type Span = (usize, usize);
 
 /// The whole time expression at `i`, as far as it goes. `alone` is for an answer to "when?", where "5" is enough.
 pub(crate) fn said_at(w: &Words, i: usize, alone: bool) -> Option<(Said, usize)> {
@@ -717,6 +920,26 @@ pub(crate) fn said_at(w: &Words, i: usize, alone: bool) -> Option<(Said, usize)>
             end = to;
             continue;
         }
+        if matches!(said.day.repeat, Some(Repeat::Minutes { .. }))
+            && said.window.is_none()
+            && let Some((window, to)) = stretch(w, end)
+        {
+            said.window = Some(window);
+            end = to;
+            continue;
+        }
+        if let Some(to) = w.any(end, &["starting from", "starting"])
+            && end > i
+            && (clock(w, w.any(to, &["at"]).unwrap_or(to)).is_some()
+                || day_words(w, to, &mut Day::default()).is_some())
+        {
+            end = to;
+            if let Some((time, to)) = clock(w, w.any(to, &["at"]).unwrap_or(to)) {
+                said.hour = Some(Hour::Clock(time));
+                end = to;
+            }
+            continue;
+        }
         if !matches!(said.hour, Some(Hour::Clock(_))) {
             let at = w.any(
                 end,
@@ -742,6 +965,26 @@ pub(crate) fn said_at(w: &Words, i: usize, alone: bool) -> Option<(Said, usize)>
         break;
     }
     (end > i).then_some((said, end))
+}
+
+/// "From 9 to 5", "between 10 am and 6 pm", in minutes after midnight.
+fn stretch(w: &Words, i: usize) -> Option<((u32, u32), usize)> {
+    let (from, next) = digital(w, w.any(i, &["from", "between"])?)?;
+    let (to, end) = digital(w, w.any(next, &["to", "until", "till", "and"])?)?;
+    let minutes = |c: &Clock, hour: u32| hour * 60 + c.minute;
+    let first = if from.either && from.hour % 12 < 5 {
+        from.hour % 12 + 12
+    } else if from.either {
+        from.hour % 12
+    } else {
+        from.hour
+    };
+    let from = minutes(&from, first);
+    let mut last = minutes(&to, if to.either { to.hour % 12 } else { to.hour });
+    while last <= from {
+        last += if to.either { DAY_MIN / 2 } else { DAY_MIN };
+    }
+    Some(((from, last), end))
 }
 
 /// The time said anywhere between `start` and `stop`, and the words it took up.
@@ -804,19 +1047,66 @@ pub(crate) fn find(w: &Words, start: usize, stop: usize) -> Option<(Said, Vec<Sp
     Some((said, spans))
 }
 
-/// "At 5 and 7", "on monday and thursday": more than one time, which one reminder cannot hold.
-pub(crate) fn several(w: &Words, start: usize, stop: usize) -> bool {
-    (start + 1..stop).any(|and| {
+/// "At 5 and 7", "on monday and thursday": the times in a row, as they would be said alone, and the words they took up.
+pub(crate) fn in_a_row(w: &Words, start: usize, stop: usize) -> Option<(Vec<String>, Span)> {
+    for and in start + 1..stop {
         if w.at(and) != "and" {
-            return false;
+            continue;
         }
-        let ends_here = (start..and).any(|i| {
-            said_at(w, i, false).is_some_and(|(s, end)| end == and && s.length_ms.is_none())
-        });
-        let day_or_time = said_at(w, and + 1, false).is_some_and(|(s, _)| s.length_ms.is_none());
-        let number = clock(w, and + 1).is_some_and(|(_, end)| end == stop || w.at(end) == "to");
-        ends_here && (day_or_time || number)
-    })
+        // "Every monday and thursday" is one time already.
+        if (start..and).any(|i| said_at(w, i, false).is_some_and(|(_, end)| end > and)) {
+            continue;
+        }
+        // "Every 30 minutes and ..." is no list, and "in 5 minutes and ..." neither.
+        let Some(from) = (start..and).rev().find(|&i| {
+            said_at(w, i, false)
+                .is_some_and(|(s, end)| end == and && s.length_ms.is_none() && s.window.is_none())
+        }) else {
+            continue;
+        };
+        let from = if from > start && w.at(from - 1) == "at" {
+            from - 1
+        } else {
+            from
+        };
+        let words = |a: usize, b: usize| w.raw[a..b].join(" ");
+        let mut items = vec![words(from, and)];
+        let mut end = and;
+        while w.at(end) == "and" {
+            let next = end + 1;
+            let number = || {
+                let (_, to) = clock(w, next)?;
+                let over =
+                    to == stop || matches!(w.at(to), "to" | "and" | "every" | "on" | "tomorrow");
+                over.then(|| (format!("at {}", words(next, to)), to))
+            };
+            let time = || {
+                let (said, to) = said_at(w, next, false)?;
+                (said.length_ms.is_none() && to <= stop).then(|| (words(next, to), to))
+            };
+            let Some((item, to)) = number().or_else(time) else {
+                break;
+            };
+            items.push(item);
+            end = to;
+        }
+        if items.len() > 1 {
+            // "On friday and sunday at 6": the hour is for both.
+            let hour = (and + 1..end).find(|&m| {
+                said_at(w, m, false)
+                    .is_some_and(|(s, to)| to == end && s.hour.is_some() && !s.day.names_a_day())
+            });
+            let hourless = said_at(w, from, false).is_some_and(|(s, _)| s.hour.is_none());
+            if let Some(hour) = hour.filter(|_| hourless) {
+                let last = items.len() - 1;
+                for item in &mut items[..last] {
+                    *item = format!("{item} {}", words(hour, end));
+                }
+            }
+            return Some((items, (from, end)));
+        }
+    }
+    None
 }
 
 /// A time worked out.
@@ -901,6 +1191,37 @@ impl Said {
         }
         let today = local(now_ms, zone)?.date();
         let mut day = self.day.clone();
+        if let Some(Repeat::Minutes { every, from, to }) = day.repeat {
+            let waking = (
+                here.habits.minutes(Habit::Wake),
+                here.habits.minutes(Habit::Bed),
+            );
+            let filled = if to > 0 { (from, to) } else { waking };
+            let (from, to) = self.window.unwrap_or(filled);
+            let repeat = Repeat::Minutes { every, from, to };
+            let due_ms = match &self.hour {
+                Some(hour) => {
+                    let only = Said {
+                        hour: Some(hour.clone()),
+                        ..Said::default()
+                    };
+                    only.resolve(wake, here)?.due_ms
+                }
+                None => within_day(now_ms + u64::from(every) * 60_000, from, to, zone)?,
+            };
+            return Some(Found {
+                due_ms,
+                repeat,
+                guess: None,
+            });
+        }
+        // "Every month", without saying which day: this one.
+        if day.repeat == Some(MONTHLY) && day.date.is_none() && day.weekday.is_none() {
+            day.date = Some((today.day(), None));
+        }
+        if day.repeat == Some(YEARLY) && day.date.is_none() {
+            day.date = Some((today.day(), Some(today.month())));
+        }
         if let Some(ms) = self.length_ms {
             // "In two days at 5": only whole days go with a clock time.
             (ms % DAY_MS == 0).then_some(())?;
@@ -929,10 +1250,32 @@ impl Said {
             return (0..=48i64)
                 .filter_map(|ahead| start.checked_add(jiff::Span::new().months(ahead)).ok())
                 .filter(|first| month.is_none_or(|m| first.month() == m))
-                .filter_map(|first| Date::new(first.year(), first.month(), number).ok())
+                .filter_map(|first| {
+                    let monthly =
+                        matches!(repeat, Repeat::Monthly(_)) || (number, month) == (31, None);
+                    if monthly {
+                        clamped(first.year(), first.month(), number)
+                    } else {
+                        Date::new(first.year(), first.month(), number).ok()
+                    }
+                })
                 .filter(|date| *date >= today)
-                .find_map(|date| next_on(date, false))
-                .map(found);
+                .find_map(|date| Some((date, next_on(date, false)?)))
+                .and_then(|(date, due_ms)| {
+                    let repeat = match repeat {
+                        MONTHLY => Repeat::Monthly(u8::try_from(number).ok()?),
+                        YEARLY => Repeat::Yearly {
+                            month: u8::try_from(date.month()).ok()?,
+                            day: u8::try_from(date.day()).ok()?,
+                        },
+                        other => other,
+                    };
+                    Some(Found {
+                        due_ms,
+                        repeat,
+                        guess,
+                    })
+                });
         }
         if day.next_week {
             let monday = (1..=7).find_map(|ahead| {
@@ -978,7 +1321,8 @@ impl Said {
                     .offset
                     .is_none_or(|o| ahead >= o && (o == 0 || ahead == o))
                     && day.weekday.is_none_or(|wd| date.weekday() == wd)
-                    && !(day.repeat == Some(Repeat::Weekdays) && is_weekend(date));
+                    && !(day.repeat == Some(Repeat::Weekdays) && is_weekend(date))
+                    && !matches!(day.repeat, Some(Repeat::Days(on)) if on & day_bit(date.weekday()) == 0);
                 fits.then(|| next_on(date, ahead > 0))?
             })
             .map(found)
@@ -1017,7 +1361,14 @@ impl Said {
         }
         let keep_day = !said.day.names_a_day();
         if keep_day {
-            if repeat == Repeat::Once {
+            let dated = matches!(
+                repeat,
+                Repeat::EveryDays(_) | Repeat::Monthly(_) | Repeat::Yearly { .. }
+            );
+            if dated {
+                said.day.repeat = Some(repeat);
+            }
+            if dated || repeat == Repeat::Once {
                 let date = old.date();
                 said.day.date = Some((date.day(), Some(date.month())));
                 // Six or eighteen hundred: whichever is nearer to what it was.

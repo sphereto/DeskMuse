@@ -69,9 +69,9 @@ function demoBridge(): PanelBridge {
     saved: true,
     problem: null,
     reminders: [
-      { id: 1, text: "Stretch", atMs: Date.now() - 60_000, repeat: "once", ringing: true },
-      { id: 2, text: "Call Mom", atMs: Date.now() + 3 * hour, repeat: "once", ringing: false },
-      { id: 3, text: "Drink water", atMs: Date.now() + 20 * hour, repeat: "daily", ringing: false },
+      { id: 1, text: "Stretch", atMs: Date.now() - 60_000, every: "", ringing: true },
+      { id: 2, text: "Call Mom", atMs: Date.now() + 3 * hour, every: "", ringing: false },
+      { id: 3, text: "Drink water", atMs: Date.now() + 20 * hour, every: "every day", ringing: false },
     ],
     todos: [
       { id: 4, text: "Milk", done: false },

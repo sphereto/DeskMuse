@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { dueSoon, plansWhen, type PlansView } from "../plansview";
+  import { dueSoon, plansWhen, repeatFrom, type PlansView } from "../plansview";
   import type { PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
@@ -44,7 +44,7 @@
       message = "Pick a time that is still to come.";
       return;
     }
-    if (await send({ type: "add", text: remindText, atMs, repeat })) remindText = "";
+    if (await send({ type: "add", text: remindText, atMs, repeat: repeatFrom(repeat, atMs) })) remindText = "";
   }
 
   async function addTodo(event: SubmitEvent): Promise<void> {
@@ -80,7 +80,7 @@
   <Card title="Reminders">
     {#each waiting as r (r.id)}
       <Row tall>
-        <div class="grow">{r.text}<small class="muted">{plansWhen(r.atMs, Date.now(), r.repeat)}</small></div>
+        <div class="grow">{r.text}<small class="muted">{plansWhen(r.atMs, Date.now(), r.every)}</small></div>
         <Button kind="quiet" aria-label="Delete: {r.text}" onclick={() => send({ type: "remove", id: r.id })}>Delete</Button>
       </Row>
     {:else}
@@ -96,6 +96,8 @@
           <option value="daily">Every day</option>
           <option value="weekdays">Weekdays</option>
           <option value="weekly">Every week</option>
+          <option value="otherday">Every other day</option>
+          <option value="monthly">Every month</option>
         </select>
         <Button type="submit" kind="primary">Add</Button>
       </div>

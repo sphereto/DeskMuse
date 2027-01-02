@@ -2,7 +2,7 @@
 
 use crate::phrase::{self, ASK_WHAT, ASK_WHEN, ASK_WHEN_ALARM, DEFAULT_SNOOZE, Request, Wanted};
 use crate::times::{Found, Guess, Habit, Said};
-use crate::when::{Repeat, clock_text, when_text};
+use crate::when::{Repeat, clock_text, listed, minutes_text, when_text};
 use crate::{Kind, Planner, Reminder, duration_text, quick};
 use jiff::tz::TimeZone;
 
@@ -20,7 +20,8 @@ enum Question {
 
 /// The last thing planned here.
 struct Last {
-    id: u64,
+    /// More than one only for "at 5 and 7".
+    ids: Vec<u64>,
     at_ms: u64,
     /// The words it came from, while its time is still the one worked out from them.
     said: Option<String>,
@@ -62,18 +63,15 @@ fn habit_example(habit: Habit) -> &'static str {
     }
 }
 
-/// 1170 is "7:30 PM".
-fn minutes_text(minutes: u32) -> String {
-    clock_text(u64::from(minutes) * 60_000, &TimeZone::UTC)
-}
-
-/// "today at 5:00 PM", "every day at 8:30 AM".
+/// "today at 5:00 PM", "every day at 8:30 AM", "every other day, starting tomorrow at 9:00 AM".
 fn time_text(due_ms: u64, repeat: Repeat, now_ms: u64, zone: &TimeZone) -> String {
+    let every = repeat.text(due_ms, zone);
     match repeat {
         Repeat::Once => when_text(due_ms, now_ms, zone),
-        Repeat::Daily => format!("every day at {}", clock_text(due_ms, zone)),
-        Repeat::Weekdays => format!("every weekday at {}", clock_text(due_ms, zone)),
-        Repeat::Weekly => format!("every week, starting {}", when_text(due_ms, now_ms, zone)),
+        Repeat::EveryDays(_) | Repeat::Minutes { .. } => {
+            format!("{every}, starting {}", when_text(due_ms, now_ms, zone))
+        }
+        _ => format!("{every} at {}", clock_text(due_ms, zone)),
     }
 }
 
@@ -175,7 +173,7 @@ impl Talk {
             Ok(id) => id,
             Err(why) => return format!("I couldn\u{2019}t: {why}."),
         };
-        self.remember(id, said, now_ms);
+        self.remember(vec![id], said, now_ms);
         let when = time_text(due_ms, found.repeat, now_ms, zone);
         if alarm {
             return format!("I\u{2019}ll wake you {when}. Leave the PC on and awake for me, okay?");
@@ -212,9 +210,9 @@ impl Talk {
         }
     }
 
-    fn remember(&mut self, id: u64, said: Option<&str>, now_ms: u64) {
+    fn remember(&mut self, ids: Vec<u64>, said: Option<&str>, now_ms: u64) {
         self.last = Some(Last {
-            id,
+            ids,
             at_ms: now_ms,
             said: said.map(str::to_string),
         });
@@ -227,7 +225,10 @@ impl Talk {
         if now_ms.saturating_sub(last.at_ms) > CHANGE_MS {
             return None;
         }
-        planner.reminders.iter().find(|r| r.id == last.id)
+        let [id] = last.ids.as_slice() else {
+            return None;
+        };
+        planner.reminders.iter().find(|r| r.id == *id)
     }
 
     fn carry_out(
@@ -280,10 +281,34 @@ impl Talk {
                 };
                 self.plan(planner, &text, found, alarm, Some(message), now_ms, zone)
             }
+            Request::Many(all) => {
+                let (mut ids, mut times, mut what) = (Vec::new(), Vec::new(), String::new());
+                for one in all {
+                    let Request::Remind {
+                        text,
+                        due_ms,
+                        repeat,
+                        alarm,
+                        ..
+                    } = one
+                    else {
+                        continue;
+                    };
+                    let kind = if alarm { Kind::Alarm } else { Kind::Reminder };
+                    match planner.add(kind, &text, due_ms, repeat) {
+                        Ok(id) => ids.push(id),
+                        Err(why) => return Some(format!("I couldn\u{2019}t: {why}.")),
+                    }
+                    times.push(time_text(due_ms, repeat, now_ms, zone));
+                    what = text;
+                }
+                self.remember(ids, None, now_ms);
+                format!("Okay: \u{201c}{what}\u{201d}, {}.", listed(&times))
+            }
             Request::Timer { text, due_ms } => {
                 match planner.add(Kind::Timer, &text, due_ms, Repeat::Once) {
                     Ok(id) => {
-                        self.remember(id, None, now_ms);
+                        self.remember(vec![id], None, now_ms);
                         format!("Timer set. It ends at {}.", clock_text(due_ms, zone))
                     }
                     Err(why) => format!("I couldn\u{2019}t: {why}."),
@@ -291,7 +316,7 @@ impl Talk {
             }
             Request::Todo(item) => match planner.add_todo(&item) {
                 Ok(id) => {
-                    self.remember(id, None, now_ms);
+                    self.remember(vec![id], None, now_ms);
                     format!("Added \u{201c}{item}\u{201d} to your list.")
                 }
                 Err(why) => format!("I couldn\u{2019}t: {why}."),
@@ -302,10 +327,13 @@ impl Talk {
                     planner.reminders.push(back);
                     planner.reminders.sort_by_key(Reminder::at_ms);
                     line
-                } else if planner.remove(self.last.take()?.id) {
-                    "Okay, I took it off.".into()
                 } else {
-                    return None;
+                    let ids = self.last.take()?.ids;
+                    match ids.iter().filter(|id| planner.remove(**id)).count() {
+                        0 => return None,
+                        1 => "Okay, I took it off.".into(),
+                        _ => "Okay, I took them off.".into(),
+                    }
                 }
             }
             Request::Move(said) => self.change(planner, &said, now_ms, zone)?,
@@ -352,7 +380,7 @@ impl Talk {
         zone: &TimeZone,
     ) -> String {
         planner.reschedule(id, due_ms, repeat);
-        self.remember(id, None, now_ms);
+        self.remember(vec![id], None, now_ms);
         format!("Okay, {} then.", time_text(due_ms, repeat, now_ms, zone))
     }
 
@@ -654,6 +682,22 @@ mod tests {
     }
 
     #[test]
+    fn several_at_once_come_and_go_together() {
+        let mut chat = Chat::new();
+        let reply = chat.say("remind me at 5 and 7 to take pills");
+        assert!(reply.contains("5:00 PM and today at 7:00 PM"), "{reply}");
+        assert_eq!(chat.planner.reminders.len(), 2);
+        chat.say("cancel that");
+        assert_eq!(chat.plans(), "");
+        chat.say("remind me on the last day of every month to pay rent");
+        chat.say("make it 5pm");
+        assert_eq!(
+            chat.plans(),
+            "pay rent, on the last day of every month at 5:00 PM"
+        );
+    }
+
+    #[test]
     fn cancelling_by_name() {
         let mut chat = Chat::new();
         chat.say("remind me at 5 to call the dentist");
@@ -714,12 +758,12 @@ mod tests {
         let mut chat = Chat::new();
         chat.say("remind me every day at 3:10pm to stretch");
         chat.now += 15 * MIN;
-        chat.planner.ring(chat.now);
+        chat.planner.ring(chat.now, &chat.zone);
         chat.say("remind me again in 20 minutes");
         assert!(!chat.planner.is_ringing());
         assert_eq!(chat.planner.reminders[0].at_ms(), chat.now + 20 * MIN);
         chat.now += 20 * MIN;
-        chat.planner.ring(chat.now);
+        chat.planner.ring(chat.now, &chat.zone);
         // Stopping a daily one ends it for today only.
         chat.say("stop the reminder");
         assert_eq!(chat.plans(), "stretch, every day at 3:10 PM");
