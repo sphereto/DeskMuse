@@ -13,7 +13,7 @@ documents about simulation below are history.
 6. `architecture/graphics-presets.md` — Potato / Low / Medium / High / Max renderer options and render tiers.
 7. `adr/` — numbered architecture decision records. Read `adr/README.md` for the index and status meanings.
 8. `slices/` — the delivery plan: overview, charter template, and per-slice charters.
-9. `guides/` — local setup, testing, animation authoring, VRM checklist, Rust learning plan, hardware baseline.
+9. `guides/` — start with `guides/first-day.md` when you have a Windows PC; also local setup, testing, animation authoring, VRM checklist, Rust learning plan, hardware baseline.
 10. `security/` — permission policy, command execution policy, threat model.
 11. `specs/` — the full v0.2 and v0.3 specifications (see `specs/README.md`).
 12. `glossary.md`, `risks.md`, `open-decisions.md` — living reference documents.

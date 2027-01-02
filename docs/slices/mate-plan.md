@@ -83,6 +83,9 @@ Details for authoring are in `../guides/animation-authoring.md`.
 ## Open
 - None of the built Windows-only parts has been confirmed on Windows since the early Stage tests. Worth doing before M1
   is called done.
+  The order to try them in: `../guides/first-day.md`.
+
+The assistant without AI is built; see `m17-assistant-without-ai.md`.
 
 Quick commands (time, date, sums, opening apps) are built; see `m4a-quick-commands.md`.
 
