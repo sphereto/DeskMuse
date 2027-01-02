@@ -7,6 +7,12 @@ import { createVRMAnimationClip, VRMAnimationLoaderPlugin, VRMLookAtQuaternionPr
 import { knocksIn, LOOPING, type ClipSlot, type Knocks } from "./clips";
 import { TARGET_HEIGHT_M } from "./character";
 import type { DanceLimbs } from "./dance";
+import { Flow } from "./flow";
+import { ARMS, type Arm, type ArmPose } from "./arms";
+import { gait, type Gait } from "./gait";
+import { Smoothed } from "./motion";
+import { SEAT_CHANGE_S, SEAT_HOLD_S, sitting, type Sitting } from "./sitting";
+import { STAND_CHANGE_S, STAND_HOLD_S, standing as standingAround } from "./standing";
 import { EXPRESSIONS } from "./reactions";
 import { handPose } from "./hands";
 import { stance } from "./stance";
@@ -30,32 +36,40 @@ const BODY_PAIRS: Array<[VRMHumanBoneName, VRMHumanBoneName, number]> = [
 const ARM_DROP = 1.33;
 /** A straight arm looks stiff: the elbows bend a little, bringing the hands slightly forward (radians). */
 const ELBOW_EASE = 0.22;
-/** Walk cycle sizes, in radians (bones) and fractions of leg length (bob). */
-const LEG_SWING = 0.5;
-const KNEE_BEND = 0.7;
+/** Walking: how far the arms swing, how much more the elbows bend, and how far the shoulders turn against the hips. */
 const ARM_SWING = 0.35;
-const HIP_BOB = 0.012;
+const WALK_ELBOW = 0.3;
+const WALK_SHOULDERS = 1.9;
+/** Picked up: arms lifted off her sides, legs bent and paddling (radians). */
+const HELD = { arm: 0.6, elbow: 0.75, thigh: [0.55, 0.3], knee: [1.05, 0.75], foot: 0.5, paddle: 0.2 } as const;
 /** Sitting on an edge: thigh forward, shin down, a little kicking (radians). */
 const SIT_THIGH = 1.45;
 const SIT_KNEE = 1.4;
 const SIT_KICK = 0.15;
-/** Sitting on the floor: thighs forward, knees a little bent. */
-const FLOOR_THIGH = 1.45;
-const FLOOR_KNEE = 0.35;
-/** Just enough to lay her curled fingers on her legs rather than in them. */
-const LAP_LIFT = 0.07;
+/**
+ * Sitting on the floor: kneeling, knees together and her feet folded under her (radians), which keeps her hips this far
+ * off the floor (m). The knees bend early on the way down, or her feet would go through the floor.
+ */
+const KNEEL = { thigh: 1.22, knee: 2.77, foot: 1.3, together: 0.13, lift: 0.13, early: 0.7 } as const;
 const SIDEWAYS = new THREE.Vector3(1, 0, 0);
-/** Seated, her hands lie on her thighs, palms down. Solved for, not guessed; the left arm's angles in radians. */
-const LAP = { upper: [0.295, -0.966, -0.557], lower: [0.271, -1.031, 0] } as const;
+/** Stretching: hands by her shoulders, and hands together above her head with the shoulders lifted. Left arm. */
+const GATHER: Arm = { upper: [0.082, -0.189, -1.191], lower: [0.12, -2.4, 0] };
+const REACH: Arm = { upper: [-0.67, -0.488, 0.736], lower: [-0.906, -1.05, 0] };
+const REACH_SHOULDERS = 0.3;
 /** Hip to ankle on a character of standard height, for keeping the feet still in a weight shift. */
 const LEG_LENGTH_M = 0.8;
+/** Dancing, how far a lifted heel bends the leg (radians). */
+const DANCE_HEEL = 0.3;
 /** A wave: how far above level the upper arm goes, how much the elbow bends, and how far the forearm swings. */
 const WAVE_LIFT = 0.15;
 const WAVE_BEND = 1.25;
 const WAVE_SWING = 0.4;
+const WAVE_PALM = 1.35;
 /** Asleep: the spine and head fold forward (radians). */
 const SLUMP_SPINE = 0.3;
 const SLUMP_HEAD = 0.5;
+/** How far her shoulders rise as she breathes in (radians). */
+const BREATH_SHOULDERS = 0.028;
 const MAX_PHYSICS_STEP_S = 1 / 30;
 const MAX_PHYSICS_ELAPSED_S = 0.1;
 
@@ -68,6 +82,8 @@ const POSED_BONES: VRMHumanBoneName[] = [
   "rightFoot",
   "spine",
   "chest",
+  "leftShoulder",
+  "rightShoulder",
   "leftUpperArm",
   "rightUpperArm",
   "leftLowerArm",
@@ -99,6 +115,12 @@ export class VrmCharacter implements Character {
   private readonly clips = new Map<ClipSlot, BoneClip[]>();
   readonly root = new THREE.Group();
   readonly label: string;
+  private readonly flow = new Flow();
+  /** How much of her standing around shows, and how long she has been at it (seconds). */
+  private readonly handsFree = new Smoothed(1);
+  private stoodFor = 0;
+  /** How long she has been sitting on an edge (seconds). */
+  private satFor = 0;
   private readonly lookAtTarget = new THREE.Object3D();
   private readonly scale: number;
   /** Where the hips sit when standing, so the walk bob can be added to it. */
@@ -269,13 +291,20 @@ export class VrmCharacter implements Character {
           if (name.endsWith("Arm")) turn.premultiply(look);
           else turn.multiply(look);
         }
-        node.quaternion.slerp(turn, layer.weight);
+        // Stretching has her arms to itself: the clip lets go of them for as long as it lasts.
+        const own = layer.slot === "sit.edge" && name.endsWith("Arm") ? 1 - Math.max(idle.gather, idle.reach) : 1;
+        node.quaternion.slerp(turn, layer.weight * own);
       }
       // Sitting and dangling are placed by the Stage, so a clip's hip height would move her twice.
       if (clip.hips && layer.slot !== "sit.edge" && layer.slot !== "held.dangle") {
         clip.hips.node.position.lerp(spot.fromArray(clip.hips.at.evaluate(time) as unknown as number[]), layer.weight);
       }
     }
+  }
+
+  get changing(): boolean {
+    const during = (time: number, hold: number, change: number): boolean => time > hold && time % hold < change;
+    return this.satFor > 0 ? during(this.satFor, SEAT_HOLD_S, SEAT_CHANGE_S) : this.handsFree.value > 0.5 && during(this.stoodFor, STAND_HOLD_S, STAND_CHANGE_S);
   }
 
   headPosition(target: THREE.Vector3): THREE.Vector3 {
@@ -298,7 +327,8 @@ export class VrmCharacter implements Character {
     const neck = humanoid.getNormalizedBoneNode("neck");
     const { emote, slump, idle } = input;
     const standing = Math.max(0, 1 - input.walk.blend - input.sit - input.floorSit - slump);
-    const pose = stance(input.time, standing);
+    const held = input.held ?? 0;
+    const pose = stance(input.time, standing * (1 - held));
     if (head) {
       head.rotation.set(
         input.gaze.pitch * 0.35 + emote.headPitch * 0.7 + SLUMP_HEAD * slump + idle.headPitch * 0.7,
@@ -326,15 +356,19 @@ export class VrmCharacter implements Character {
     // A wave: the right arm is up (above), and the forearm swings from the elbow.
     const forearm = humanoid.getNormalizedBoneNode("rightLowerArm");
     if (forearm) {
-      forearm.rotation.set(0, ELBOW_EASE * (1 - emote.wave), emote.wave * (-WAVE_BEND + WAVE_SWING * emote.swing));
+      forearm.rotation.set(0, (ELBOW_EASE + WALK_ELBOW * input.walk.blend) * (1 - emote.wave), emote.wave * (-WAVE_BEND + WAVE_SWING * emote.swing));
     }
     const otherForearm = humanoid.getNormalizedBoneNode("leftLowerArm");
-    if (otherForearm) otherForearm.rotation.set(0, -ELBOW_EASE, 0);
+    if (otherForearm) otherForearm.rotation.set(0, -ELBOW_EASE - WALK_ELBOW * input.walk.blend, 0);
 
     // Hands: the waving one opens out.
     for (const hand of [...handPose("left", 1, input.time), ...handPose("right", 1 - emote.wave, input.time)]) {
       humanoid.getNormalizedBoneNode(hand.bone)?.rotation.set(0, hand.y, hand.z);
     }
+
+    // Waving, her palm faces you.
+    const waving = humanoid.getNormalizedBoneNode("rightHand");
+    if (waving) waving.rotation.x = -WAVE_PALM * emote.wave;
 
     // A weight shift: the hips move sideways and the legs lean back the other way, so the feet stay where they are.
     const hips = humanoid.getNormalizedBoneNode("hips");
@@ -350,12 +384,37 @@ export class VrmCharacter implements Character {
       const foot = humanoid.getNormalizedBoneNode(`${side}Foot`);
       const bend = pose.bend[side];
       if (leg) {
+        // Sitting and walking turn it too, and that must not stay in it.
+        leg.rotation.y = 0;
         leg.rotation.z = lean - pose.hipRoll;
         leg.rotation.x -= bend;
       }
       if (knee) knee.rotation.x += 2 * bend;
       if (foot) foot.rotation.set(-bend, 0, -lean);
     }
+    const step = input.walk.blend * Math.max(0, 1 - input.sit - input.floorSit);
+    const walk = gait(input.walk.phase);
+    if (step > 0) this.applyGait(walk, step);
+    if (held > 0) this.applyHeld(held, input.time);
+    if (input.floorSit > 0) {
+      const down = Math.min(1, input.floorSit);
+      const bend = down ** KNEEL.early;
+      for (const [side, m] of [["left", 1], ["right", -1]] as const) {
+        const [thigh, shin, foot] = (["UpperLeg", "LowerLeg", "Foot"] as const).map((part) => humanoid.getNormalizedBoneNode(`${side}${part}`));
+        if (thigh) {
+          thigh.rotation.x -= KNEEL.thigh * bend;
+          thigh.rotation.y -= m * KNEEL.together * bend;
+        }
+        if (shin) shin.rotation.x += KNEEL.knee * bend;
+        if (foot) foot.rotation.x += KNEEL.foot * bend;
+      }
+      if (hips) hips.position.y += (KNEEL.lift * down) / this.scale;
+    }
+
+    // The clock stands still while she sleeps, and starts again each time she sits down.
+    this.satFor = input.sit > 0 ? this.satFor + input.dt * (1 - slump) : 0;
+    const seat = input.sit > 0 ? sitting(this.satFor) : null;
+    if (seat) this.applySeatedLegs(seat, input.sit, input.time, idle.kick);
     if (hips) {
       hips.rotation.set(0, 0, pose.hipRoll);
       // `applyWalk` set the height afresh above, so this does not add up.
@@ -367,11 +426,52 @@ export class VrmCharacter implements Character {
     if (spine) spine.rotation.set(SLUMP_SPINE * slump, 0, idle.spineRoll + pose.spineRoll);
     const chest = humanoid.getNormalizedBoneNode("chest") ?? spine;
     if (chest) chest.rotation.x = -input.breath * 0.015 + idle.chestPitch + (chest === spine ? SLUMP_SPINE * slump : 0);
+    // Walking, her shoulders turn against her hips and stay level, and her head keeps facing where she goes.
+    if (spine) {
+      spine.rotation.y -= walk.turn * WALK_SHOULDERS * step;
+      spine.rotation.z -= walk.tilt * 1.3 * step;
+    }
+    if (head) {
+      head.rotation.y += walk.turn * (WALK_SHOULDERS - 1) * step;
+      head.rotation.z += walk.tilt * 0.3 * step;
+    }
 
-    const seated = Math.min(1, input.sit + input.floorSit);
-    if (seated > 0) this.applyLap(seated * (1 - Math.min(1, idle.armRaise * 1.5)), seated * (1 - Math.max(emote.wave, Math.min(1, idle.armRaise * 1.5))));
-
+    // Standing around, she does something with her hands. Not while she dances, walks or holds something.
+    const idleHands = standing > 0.99 && !input.dance && !input.hold && !input.knock && !held;
+    const aroundNow = this.handsFree.step(idleHands ? 1 : 0, input.dt, 5);
+    this.stoodFor += input.dt * aroundNow;
+    const around = standingAround(this.stoodFor);
+    if (chest) chest.rotation.x += emote.lean + around.lean * aroundNow;
+    if (head) head.rotation.z += around.tilt * aroundNow;
+    // Her hands go where she rests them, unless they are busy.
+    const free = 1 - Math.min(1, idle.armRaise * 1.5);
+    const freeRight = Math.min(free, 1 - emote.wave);
+    if (input.floorSit > 0) this.restArms([ARMS.thighs.left, ARMS.thighs.right], input.floorSit * free, input.floorSit * freeRight);
+    if (seat) {
+      const { lean, roll, turn, tilt } = seat.body;
+      const upright = input.sit * (1 - slump);
+      if (spine) spine.rotation.z += roll * upright;
+      if (chest) chest.rotation.x += lean * upright;
+      if (head) head.rotation.set(head.rotation.x + seat.look * upright, head.rotation.y - turn * 0.8 * upright, head.rotation.z + (tilt - roll * 0.5) * upright);
+      if (spine) spine.rotation.y += turn * upright;
+      this.restArms([seat.arms.left, seat.arms.right], input.sit * free, input.sit * freeRight);
+    }
+    for (const hand of around.hands) this.applyArms(ARMS[hand.arms], hand.left * aroundNow * free, hand.right * aroundNow * freeRight);
+    for (const [side, m, f] of [["left", 1, free], ["right", -1, freeRight]] as const) {
+      const upper = humanoid.getNormalizedBoneNode(`${side}UpperArm`);
+      if (upper) upper.rotation.z += m * around.clear * aroundNow * f;
+    }
+    if (emote.arms) {
+      // In front of her and behind her there is no room for her hands while she sits.
+      const room = emote.arms === "front" || emote.arms === "back" ? 1 - Math.min(1, input.sit + input.floorSit) : 1;
+      this.applyArms(ARMS[emote.arms], emote.armsWeight * room, emote.armsWeight * room);
+    }
+    this.applyArms(ARMS.mouth, idle.cover, idle.cover);
+    this.applyArms({ left: GATHER, right: GATHER }, idle.gather, idle.gather);
+    this.applyArms({ left: REACH, right: REACH }, idle.reach, idle.reach);
     if (input.dance) this.applyDance(input.dance);
+    this.applyFlow(input, (seat ? seat.body.shrug * input.sit * free : 0) + emote.shrug + idle.shrug + around.shrug * aroundNow);
+    // These two must be exactly where the picture and the glass are, so they come after.
     if (input.hold) this.applyHold(input.hold.weight, input.hold.gap);
     if (input.knock) this.applyKnock(input.knock);
     if (this.mirror === -1) this.mirrorPose();
@@ -404,35 +504,127 @@ export class VrmCharacter implements Character {
     for (let i = 0; i < steps; i++) this.vrm.update(elapsed / steps);
   }
 
-  /** Lays her hands in her lap, each by its own amount. */
-  private applyLap(left: number, right: number): void {
+  /** Lets each part of her upper body arrive in its own time. */
+  private applyFlow({ dt, gaze, emote, idle, breath, walk }: CharacterInput, shrug: number): void {
+    const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
+    for (const part of ["spine", "chest", "leftUpperArm", "rightUpperArm", "leftLowerArm", "rightLowerArm"] as const) {
+      const node = bone(part);
+      if (!node) continue;
+      const turn = { x: node.rotation.x, y: node.rotation.y, z: node.rotation.z };
+      this.flow.follow(part, turn, dt);
+      node.rotation.set(turn.x, turn.y, turn.z);
+    }
+    for (const side of ["left", "right"] as const) {
+      const hand = bone(`${side}Hand`);
+      const trail = this.flow.trail(side);
+      // Turned about the forearm's own axes, whichever way the palm faces.
+      hand?.quaternion.premultiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, trail.y, trail.z)));
+      bone(`${side}Shoulder`)?.rotation.set(0, 0, (side === "left" ? 1 : -1) * (BREATH_SHOULDERS * breath + REACH_SHOULDERS * idle.reach + shrug));
+    }
+    // Looking to the side, her head goes first and her body joins in. Walking, it faces where she goes.
+    const [spine, chest, head] = [bone("spine"), bone("chest"), bone("head")];
+    const body = this.flow.body((gaze.yaw * 0.5 + emote.headYaw + idle.headYaw) * (1 - walk.blend), dt);
+    if (spine) spine.rotation.y += chest ? body * 0.4 : body;
+    if (chest) chest.rotation.y = body * 0.6;
+    if (head) head.rotation.y -= body;
+  }
+
+  /** Her legs over the edge, on top of what `applyWalk` made of them. */
+  private applySeatedLegs({ legs, lag }: Sitting, weight: number, time: number, more: number): void {
+    for (const side of ["left", "right"] as const) {
+      const { thigh, knee, foot, swing } = legs[side];
+      const kick = Math.sin(time * 1.8 + (side === "right" ? lag : 0)) * SIT_KICK * swing * (1 + more);
+      for (const [part, [x, y, z]] of [["UpperLeg", thigh], ["LowerLeg", [knee + kick, 0, 0]], ["Foot", [foot[0] - kick * 0.4, foot[1], foot[2]]]] as const) {
+        const { rotation } = this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`) ?? {};
+        rotation?.set(rotation.x + (x - rotation.x) * weight, rotation.y + (y - rotation.y) * weight, rotation.z + (z - rotation.z) * weight);
+      }
+    }
+  }
+
+  /** Puts her hands down where she rests them, each by its own amount. */
+  private restArms(arms: readonly [Arm, Arm], left: number, right: number): void {
     const [spine, chest] = [this.vrm.humanoid.getNormalizedBoneNode("spine"), this.vrm.humanoid.getNormalizedBoneNode("chest")];
-    const lean = (spine?.rotation.x ?? 0) + (chest?.rotation.x ?? 0);
+    const lean = (spine?.rotation.x ?? 0) + (chest && chest !== spine ? chest.rotation.x : 0);
     const back = new THREE.Quaternion();
-    for (const [side, m, weight] of [["left", 1, left], ["right", -1, right]] as const) {
-      for (const [part, [x, y, z]] of [["UpperArm", LAP.upper], ["LowerArm", LAP.lower]] as const) {
+    for (const [side, m, weight, arm] of [["left", 1, left, arms[0]], ["right", -1, right, arms[1]]] as const) {
+      for (const [part, goal] of [["UpperArm", arm.upper], ["LowerArm", arm.lower], ["Hand", arm.hand]] as const) {
         const bone = this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`);
-        if (!bone) continue;
+        if (!bone || !goal) continue;
+        const [x, y, z] = goal;
         bone.rotation.x += (x - bone.rotation.x) * weight;
         bone.rotation.y += (m * y - bone.rotation.y) * weight;
         bone.rotation.z += (m * z - bone.rotation.z) * weight;
         // Leaning forward would press her hands into her legs, so the arms turn back by as much as she leans.
-        if (part === "UpperArm") bone.quaternion.premultiply(back.setFromAxisAngle(SIDEWAYS, -(lean + LAP_LIFT) * weight));
+        if (part === "UpperArm") bone.quaternion.premultiply(back.setFromAxisAngle(SIDEWAYS, -lean * weight));
       }
+    }
+  }
+
+  /** Brings her arms to a pose, each by its own amount. An arm the pose says nothing about stays as it is. */
+  private applyArms(pose: ArmPose, left: number, right: number): void {
+    for (const [side, m, weight, arm] of [["left", 1, left, pose.left], ["right", -1, right, pose.right]] as const) {
+      if (!arm || weight <= 0) continue;
+      for (const [part, goal] of [["UpperArm", arm.upper], ["LowerArm", arm.lower], ["Hand", arm.hand]] as const) {
+        const rotation = this.vrm.humanoid.getNormalizedBoneNode(`${side}${part}`)?.rotation;
+        if (!rotation || !goal) continue;
+        const [x, y, z] = goal;
+        rotation.set(rotation.x + (x - rotation.x) * weight, rotation.y + (m * y - rotation.y) * weight, rotation.z + (m * z - rotation.z) * weight);
+      }
+    }
+  }
+
+  /** Her hips and legs in a walk. Her legs hang from her hips, so they take back what the hips do. */
+  private applyGait(walk: Gait, weight: number): void {
+    const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
+    const hips = bone("hips");
+    if (hips) {
+      hips.rotation.y += walk.turn * weight;
+      hips.rotation.z += walk.tilt * weight;
+      hips.position.y -= (walk.drop * weight) / this.scale;
+    }
+    for (const [side, m] of [["left", 1], ["right", -1]] as const) {
+      const { thigh, knee, foot, inward } = walk[side];
+      const [upper, lower, ankle] = [bone(`${side}UpperLeg`), bone(`${side}LowerLeg`), bone(`${side}Foot`)];
+      if (upper) {
+        upper.rotation.x += thigh * weight;
+        upper.rotation.y -= walk.turn * weight;
+        upper.rotation.z -= (walk.tilt + m * inward) * weight;
+      }
+      if (lower) lower.rotation.x += knee * weight;
+      if (ankle) {
+        ankle.rotation.x += foot * weight;
+        ankle.rotation.z += m * inward * weight;
+      }
+    }
+  }
+
+  /** Picked up: nothing under her feet, so they paddle, and her arms come off her sides. */
+  private applyHeld(weight: number, time: number): void {
+    const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
+    for (const [i, side, m] of [[0, "left", 1], [1, "right", -1]] as const) {
+      const paddle = Math.sin(time * 4.2 + i * Math.PI) * HELD.paddle;
+      const [thigh, shin, foot, upper, lower] = (["UpperLeg", "LowerLeg", "Foot", "UpperArm", "LowerArm"] as const).map((part) => bone(`${side}${part}`));
+      if (thigh) thigh.rotation.x -= (HELD.thigh[i]! + paddle) * weight;
+      if (shin) shin.rotation.x += (HELD.knee[i]! + paddle * 1.5) * weight;
+      if (foot) foot.rotation.x += HELD.foot * weight;
+      if (upper) upper.rotation.z += m * (HELD.arm + paddle * 0.3) * weight;
+      if (lower) lower.rotation.y -= m * HELD.elbow * weight;
     }
   }
 
   /** Adds dancing to the pose made so far: bent knees with the feet staying put, and arms. */
   private applyDance(dance: DanceLimbs): void {
     const bone = (name: VRMHumanBoneName) => this.vrm.humanoid.getNormalizedBoneNode(name);
-    for (const [side, m, arm, elbow] of [
-      ["left", 1, dance.leftArm, dance.leftElbow],
-      ["right", -1, dance.rightArm, dance.rightElbow],
+    this.applyArms(ARMS.palms, dance.leftPaw, dance.rightPaw);
+    for (const [side, m, arm, elbow, heel] of [
+      ["left", 1, dance.leftArm, dance.leftElbow, dance.leftHeel],
+      ["right", -1, dance.rightArm, dance.rightElbow, dance.rightHeel],
     ] as const) {
       const [thigh, shin, foot] = [bone(`${side}UpperLeg`), bone(`${side}LowerLeg`), bone(`${side}Foot`)];
-      if (thigh) thigh.rotation.x -= dance.knees;
-      if (shin) shin.rotation.x += 2 * dance.knees;
-      if (foot) foot.rotation.x -= dance.knees;
+      // Up on her toes on one side: the knee comes forward and the ball of the foot stays where it is.
+      if (thigh) thigh.rotation.x -= dance.knees + DANCE_HEEL * heel;
+      if (shin) shin.rotation.x += 2 * (dance.knees + DANCE_HEEL * heel);
+      if (foot) foot.rotation.x -= dance.knees - DANCE_HEEL * 0.8 * heel;
       const [upper, lower] = [bone(`${side}UpperArm`), bone(`${side}LowerArm`)];
       if (upper) upper.rotation.z += m * arm;
       if (lower) lower.rotation.y -= m * elbow;
@@ -506,24 +698,17 @@ export class VrmCharacter implements Character {
       { thigh: bone("rightUpperLeg"), knee: bone("rightLowerLeg"), upperArm: bone("rightUpperArm"), offset: Math.PI },
     ];
     for (const [i, side] of sides.entries()) {
-      const angle = phase + side.offset;
-      const swing = Math.sin(angle);
-      const standing = Math.max(0, 1 - sit - floorSit);
       const kick = Math.sin(time * 1.8 + side.offset) * SIT_KICK * (1 + more);
-      if (side.thigh) side.thigh.rotation.x = -swing * LEG_SWING * blend * standing - SIT_THIGH * sit - FLOOR_THIGH * floorSit;
-      // The knee bends while the leg swings forward (the foot is lifted), and stays straight otherwise.
-      if (side.knee) {
-        side.knee.rotation.x =
-          Math.max(0, Math.cos(angle)) * KNEE_BEND * blend * standing + (SIT_KNEE + kick) * sit + FLOOR_KNEE * floorSit;
-      }
+      if (side.thigh) side.thigh.rotation.x = -SIT_THIGH * sit;
+      if (side.knee) side.knee.rotation.x = (SIT_KNEE + kick) * sit;
       // Arms swing against the leg on the same side. `upperArm` rotation.z (the arm drop) is set elsewhere.
       if (side.upperArm) {
-        side.upperArm.rotation.x = (i === 0 ? 1 : -1) * Math.sin(phase) * ARM_SWING * blend * standing;
+        side.upperArm.rotation.x = (i === 0 ? 1 : -1) * Math.sin(phase) * ARM_SWING * blend * Math.max(0, 1 - sit - floorSit);
       }
     }
     const hips = bone("hips");
     if (hips && this.hipsRest !== null) {
-      hips.position.y = this.hipsRest.y - Math.abs(Math.cos(phase)) * HIP_BOB * blend * Math.max(0, 1 - sit - floorSit);
+      hips.position.y = this.hipsRest.y;
     }
   }
 

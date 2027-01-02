@@ -47,7 +47,7 @@ describe("Dancer", () => {
       ...play(d, 35, 3, 90, false),
       ...play(d, 38, 10, 150),
     ];
-    let before = numbers({ body: STILL, limbs: { knees: 0, turn: 0, leftArm: 0, rightArm: 0, leftElbow: 0, rightElbow: 0 } });
+    let before = numbers({ body: STILL, limbs: { knees: 0, turn: 0, leftArm: 0, rightArm: 0, leftElbow: 0, rightElbow: 0, leftPaw: 0, rightPaw: 0, leftHeel: 0, rightHeel: 0 } });
     for (const pose of poses) {
       const now = pose ? numbers(pose) : before.map(() => 0);
       now.forEach((n, i) => expect(Math.abs(n - before[i]!)).toBeLessThan(0.25));
@@ -74,7 +74,9 @@ describe("Dancer", () => {
   it("only sways when there is no beat", () => {
     const d = new Dancer();
     const poses = play(d, 0, 30, null);
-    expect(Math.max(...poses.map((p) => p?.limbs.leftArm ?? 0))).toBe(0);
+    // Her hands stay low: none of the livelier moves.
+    expect(Math.max(...poses.map((p) => p?.limbs.leftPaw ?? 0))).toBe(0);
+    expect(Math.max(...poses.map((p) => p?.limbs.leftArm ?? 0))).toBeLessThan(0.3);
     expect(poses.at(-1)).not.toBeNull();
   });
 

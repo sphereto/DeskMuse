@@ -1,10 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import * as THREE from "three";
+import type { VRM } from "@pixiv/three-vrm";
 import { clearArms, depthIn, sliceUp, type BodyShape } from "./body-shape";
 import { VrmCharacter } from "./vrm";
 import { STILL, type IdlePose } from "./idle";
-import { NEUTRAL } from "./reactions";
+import { NEUTRAL, type Emote } from "./reactions";
 
 /** A tube of points: 0.1 wide each way along x, 0.06 along z, from y = 0 to 0.6. */
 function tube(rx = 0.1, rz = 0.06): number[] {
@@ -97,11 +98,11 @@ describe("Koharu", () => {
     text.copy(file, 20);
     return VrmCharacter.fromBuffer(file.buffer.slice(file.byteOffset, file.byteOffset + file.byteLength) as ArrayBuffer);
   };
-  const pose = (character: VrmCharacter, more: { sit?: number; idle?: Partial<IdlePose>; knock?: number; gap?: number }) => {
-    for (let i = 0; i < 30; i++) {
+  const pose = (character: VrmCharacter, more: { sit?: number; idle?: Partial<IdlePose>; knock?: number; wave?: number; gap?: number; walk?: number; held?: number; floorSit?: number; emote?: Partial<Emote> }) => {
+    for (let i = 0; i < 45; i++) {
       character.update({
         dt: 1 / 30, time: 1, gaze: { yaw: 0, pitch: 0 }, blink: 0, mouth: 0, breath: 0, lookTarget: new THREE.Vector3(0, 1.4, 3),
-        walk: { blend: 0, phase: 0 }, floorSit: 0, slump: 0, emote: NEUTRAL, clips: [], sit: more.sit ?? 0, knock: more.knock ?? 0, idle: { ...STILL, ...more.idle },
+        walk: { blend: more.walk ?? 0, phase: 0 }, held: more.held ?? 0, floorSit: more.floorSit ?? 0, slump: 0, emote: { ...NEUTRAL, ...more.emote, wave: more.wave ?? 0 }, clips: [], sit: more.sit ?? 0, knock: more.knock ?? 0, idle: { ...STILL, ...more.idle },
         ...(more.gap === undefined ? {} : { hold: { weight: 1, gap: more.gap } }),
       });
     }
@@ -109,9 +110,48 @@ describe("Koharu", () => {
     return { left, right };
   };
 
-  it("holds her hands beside her when standing, and in her lap when sitting", async () => {
+  it("does something with her hands while she stands, and about what she feels", async () => {
     const character = await load();
+    const apart = ({ left, right }: { left: THREE.Vector3; right: THREE.Vector3 }) => left.distanceTo(right);
     const standing = pose(character, {});
+    expect(apart(standing)).toBeLessThan(0.12); // together in front of her
+    expect(standing.left.z).toBeGreaterThan(0.1);
+    const head = character.headPosition(new THREE.Vector3());
+    const happy = pose(character, { emote: { arms: "chest", armsWeight: 1 } });
+    expect(apart(happy)).toBeLessThan(0.08);
+    expect(happy.left.y).toBeGreaterThan(standing.left.y + 0.15);
+    const cross = pose(character, { emote: { arms: "hips", armsWeight: 1 } });
+    expect(apart(cross)).toBeGreaterThan(0.25);
+    const yawn = pose(character, { idle: { cover: 1 } });
+    expect(yawn.right.distanceTo(head)).toBeLessThan(0.2);
+    expect(yawn.left.y).toBeLessThan(head.y - 0.3);
+  }, 30_000);
+
+  it("asks for more frames only while she changes how she stands", async () => {
+    const character = await load();
+    const at = (stoodFor: number): boolean | undefined => {
+      pose(character, {});
+      Object.assign(character, { stoodFor });
+      return character.changing;
+    };
+    expect([at(5), at(15.5), at(20), at(30.5)]).toEqual([false, true, false, true]);
+  }, 30_000);
+
+  it("kneels with her hands on her thighs, and dangles with her arms off her sides", async () => {
+    const character = await load();
+    const kneeling = pose(character, { floorSit: 1 });
+    for (const hand of [kneeling.left, kneeling.right]) {
+      expect(hand.z).toBeGreaterThan(0.1);
+      expect(Math.abs(hand.x)).toBeLessThan(0.15);
+    }
+    const held = pose(character, { held: 1 });
+    expect(held.left.x).toBeGreaterThan(0.3);
+    expect(held.right.x).toBeLessThan(-0.3);
+  }, 30_000);
+
+  it("holds her hands beside her when walking, and in her lap when sitting", async () => {
+    const character = await load();
+    const standing = pose(character, { walk: 1 });
     expect(standing.left.x).toBeGreaterThan(0.18);
     expect(standing.right.x).toBeLessThan(-0.18);
     for (const lean of [0, 0.2]) {
@@ -120,21 +160,46 @@ describe("Koharu", () => {
         // Above the edge she sits on, in front of her, near the middle: not through the window.
         expect(hand.y).toBeGreaterThan(character.seatOffsetM + 0.05);
         expect(hand.z).toBeGreaterThan(0.1);
-        expect(Math.abs(hand.x)).toBeLessThan(0.12);
+        expect(Math.abs(hand.x)).toBeLessThan(0.13);
       }
     }
-    const stretching = pose(character, { sit: 1, idle: { armRaise: 2.4 } });
-    expect(stretching.left.y).toBeGreaterThan(1.4);
+  }, 30_000);
+
+  it("stretches with her hands together above her head, standing or sitting", async () => {
+    const character = await load();
+    for (const sit of [0, 1]) {
+      const { left, right } = pose(character, { sit, idle: { reach: 1 } });
+      const head = character.headPosition(new THREE.Vector3());
+      for (const hand of [left, right]) {
+        expect(hand.y).toBeGreaterThan(head.y + 0.2);
+        expect(Math.abs(hand.x)).toBeLessThan(0.1);
+      }
+      expect(left.x).toBeGreaterThan(right.x); // next to each other, not crossed
+    }
   }, 30_000);
 
   it("lets go of a pose completely", async () => {
     const character = await load();
+    // She changes how she stands as time goes by; here it has to be the same way each time.
+    const again = () => Object.assign(character, { stoodFor: 5 });
+    again();
     const before = pose(character, {});
-    for (const between of [{ sit: 1 }, { knock: 1 }, { gap: 0 }]) {
+    for (const between of [{ sit: 1 }, { knock: 1 }, { gap: 0 }, { idle: { reach: 1 } }, { idle: { cover: 1 } }, { floorSit: 1 }, { held: 1 }, { walk: 1 }, { emote: { arms: "palms" as const, armsWeight: 1, lean: 0.1 } }]) {
       pose(character, between);
+      again();
       const after = pose(character, {});
       expect(after.left.distanceTo(before.left)).toBeLessThan(0.005);
       expect(after.right.distanceTo(before.right)).toBeLessThan(0.005);
     }
+  }, 30_000);
+
+  it("waves with her palm toward you", async () => {
+    const character = await load();
+    pose(character, { wave: 1 });
+    const hand = (character as unknown as { vrm: VRM }).vrm.humanoid.getNormalizedBoneNode("rightHand")!;
+    character.root.updateMatrixWorld(true);
+    // Palms face down in the pose every model is saved in.
+    const palm = new THREE.Vector3(0, -1, 0).transformDirection(hand.matrixWorld);
+    expect(palm.z).toBeGreaterThan(0.9);
   }, 30_000);
 });

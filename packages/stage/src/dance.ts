@@ -23,6 +23,12 @@ export interface DanceLimbs {
   rightArm: number;
   leftElbow: number;
   rightElbow: number;
+  /** Each hand held up by her shoulder, palm out, 0 to 1. */
+  leftPaw: number;
+  rightPaw: number;
+  /** Each heel lifted behind her, 0 to 1. */
+  leftHeel: number;
+  rightHeel: number;
 }
 
 export interface Dance {
@@ -30,7 +36,7 @@ export interface Dance {
   limbs: DanceLimbs;
 }
 
-const NO_LIMBS: DanceLimbs = { knees: 0, turn: 0, leftArm: 0, rightArm: 0, leftElbow: 0, rightElbow: 0 };
+const NO_LIMBS: DanceLimbs = { knees: 0, turn: 0, leftArm: 0, rightArm: 0, leftElbow: 0, rightElbow: 0, leftPaw: 0, rightPaw: 0, leftHeel: 0, rightHeel: 0 };
 
 export type Move = "sway" | "bounce" | "twist" | "swing";
 const MOVES: readonly Move[] = ["bounce", "swing", "twist", "sway"];
@@ -48,27 +54,29 @@ export function movePose(move: Move, beats: number): Dance {
   // Left on one beat, right on the next.
   const side = Math.cos(beats * Math.PI);
   // One slow turn over four beats.
+  // The heel on the side she moves away from comes up.
+  const heels = { leftHeel: Math.max(0, -side), rightHeel: Math.max(0, side) };
   const slow = Math.sin((beats * TAU) / 4);
   switch (move) {
     case "sway":
       return {
-        body: { ...STILL, hipsShift: 0.03 * side, spineRoll: 0.06 * side, headRoll: -0.09 * side, smile: 0.4 },
-        limbs: { ...NO_LIMBS, knees: 0.08 * dip, leftElbow: 0.15, rightElbow: 0.15 },
+        body: { ...STILL, hipsShift: 0.045 * side, spineRoll: 0.1 * side, headRoll: -0.15 * side, headYaw: 0.1 * slow, smile: 0.4 },
+        limbs: { ...NO_LIMBS, knees: 0.09 * dip, turn: 0.07 * side, leftArm: 0.14 + 0.1 * side, rightArm: 0.14 - 0.1 * side, leftElbow: 0.35 + 0.15 * side, rightElbow: 0.35 - 0.15 * side, leftHeel: 0.35 * heels.leftHeel, rightHeel: 0.35 * heels.rightHeel },
       };
     case "bounce":
       return {
-        body: { ...STILL, headPitch: 0.1 * dip, spineRoll: 0.04 * side, chestPitch: 0.03 * dip, smile: 0.7 },
-        limbs: { ...NO_LIMBS, knees: 0.26 * dip, leftArm: 0.3 + 0.1 * dip, rightArm: 0.3 + 0.1 * dip, leftElbow: 1.3 + 0.25 * dip, rightElbow: 1.3 + 0.25 * dip },
+        body: { ...STILL, headPitch: 0.08 * dip, headRoll: -0.12 * side, hipsShift: 0.025 * side, spineRoll: 0.07 * side, chestPitch: 0.03 * dip, smile: 0.7 },
+        limbs: { ...NO_LIMBS, knees: 0.22 * dip, turn: 0.06 * side, leftPaw: 0.8 + 0.2 * side, rightPaw: 0.8 - 0.2 * side, ...heels },
       };
     case "twist":
       return {
         body: { ...STILL, hipsShift: 0.03 * side, headYaw: -0.15 * side, headRoll: 0.06 * side, smile: 0.6 },
-        limbs: { knees: 0.16 * dip, turn: 0.22 * side, leftArm: 0.35, rightArm: 0.35, leftElbow: 0.9 + 0.4 * side, rightElbow: 0.9 - 0.4 * side },
+        limbs: { ...NO_LIMBS, knees: 0.16 * dip, turn: 0.25 * side, leftHeel: 0.6 * heels.leftHeel, rightHeel: 0.6 * heels.rightHeel, leftArm: 0.35, rightArm: 0.35, leftElbow: 0.9 + 0.4 * side, rightElbow: 0.9 - 0.4 * side },
       };
     case "swing":
       return {
         body: { ...STILL, hipsShift: 0.035 * side, spineRoll: 0.07 * side, headRoll: -0.08 * side, headPitch: 0.05 * dip, smile: 0.7 },
-        limbs: { knees: 0.14 * dip, turn: 0.08 * slow, leftArm: 0.45 + 0.35 * side, rightArm: 0.45 - 0.35 * side, leftElbow: 0.75, rightElbow: 0.75 },
+        limbs: { ...NO_LIMBS, knees: 0.14 * dip, turn: 0.12 * slow, leftHeel: 0.8 * heels.leftHeel, rightHeel: 0.8 * heels.rightHeel, leftArm: 0.45 + 0.35 * side, rightArm: 0.45 - 0.35 * side, leftElbow: 0.75, rightElbow: 0.75 },
       };
   }
 }

@@ -59,6 +59,19 @@ describe("MoodFace", () => {
 });
 
 describe("emoteFor", () => {
+  it("joins in with her hands and her body, and lets go at the end", () => {
+    expect(emoteFor("huff", 1000, 2000)).toMatchObject({ arms: "hips", armsWeight: 1 });
+    expect(emoteFor("startled", 1000, 2000).lean).toBeLessThan(0);
+    for (const kind of KNOWN_KINDS) expect(emoteFor(kind, 1999.9, 2000).armsWeight).toBeLessThan(0.001);
+    // Too short for her arms to get anywhere and back.
+    expect(emoteFor("huff", 300, 600).armsWeight).toBe(0);
+  });
+
+  it("does not use the same hands for everything she says", () => {
+    const used = [1800, 1810, 1820].map((ms) => emoteFor("talk", 900, ms).arms);
+    expect(new Set(used).size).toBe(3);
+  });
+
   it("is a plain face for an unknown kind", () => {
     expect(emoteFor("whatever", 500, 2000)).toEqual(NEUTRAL);
   });

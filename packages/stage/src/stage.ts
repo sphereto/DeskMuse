@@ -152,6 +152,7 @@ export class Stage {
   private last: Placement | null = null;
   private covers: Hideout["covers"] = [];
   private readonly sit = new Smoothed();
+  private readonly dangle = new Smoothed();
   /** Sitting on the floor to rest, and the extra fold-forward of sleeping (both eased 0..1). */
   private readonly floorSit = new Smoothed();
   private readonly slump = new Smoothed();
@@ -936,6 +937,7 @@ export class Stage {
     if (this.squeeze?.active) fps = Math.max(fps, rates.ACTIVE);
     const signing = this.muteSign.update(dt, this.placed && !this.drag && !this.loom.active && !this.squeeze?.active && !behind, head, this.pxPerMeter);
     if (this.notes.update(dt, (this.idle.current === "hum" && perching) || preview === "hum", head, this.pxPerMeter)) fps = Math.max(fps, rates.IDLE);
+    if (character.changing) fps = Math.max(fps, rates.IDLE);
     if (signing) fps = Math.max(fps, rates.IDLE);
     if (loom.big) idle = { ...idle, chestPitch: idle.chestPitch + 0.1, headRoll: idle.headRoll + 0.07 * Math.sin(time * 1.3), smile: 0.4 };
     const lean = this.lean.step(loom.big ? 0 : (placed?.lean ?? 0), dt, 12);
@@ -958,8 +960,8 @@ export class Stage {
       blink: Math.max(this.blink.update(dt), slump, idle.eyesClosed, loom.big ? 0 : this.around.heavyEyes(time)),
       breath: breathing(time),
       lookTarget: this.lookTarget,
-      // Held, she dangles: the legs sway slowly instead of walking.
-      walk: dangling ? { blend: 0.3, phase: time * 4 } : { blend, phase: walkPhase(this.walkDistanceM) },
+      walk: { blend, phase: walkPhase(this.walkDistanceM) },
+      held: this.dangle.step(dangling ? 1 : 0, dt, 9),
       sit,
       floorSit,
       slump: bow,

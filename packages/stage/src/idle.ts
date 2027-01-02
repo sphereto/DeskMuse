@@ -23,8 +23,16 @@ export interface IdlePose {
   spineRoll: number;
   /** How far the arms are lifted out from her sides. */
   armRaise: number;
+  /** Hands drawn in to her shoulders, 0 to 1. */
+  gather: number;
+  /** Hands together as high above her head as they go, 0 to 1. This wins over `gather`. */
+  reach: number;
+  /** Her right hand over her mouth, 0 to 1. */
+  cover: number;
   /** Positive leans forward. */
   chestPitch: number;
+  /** Shoulders lifted (radians). */
+  shrug: number;
   /** 0 open to 1 closed. */
   eyesClosed: number;
   /** A soft smile, 0 to 1. */
@@ -44,7 +52,11 @@ export const STILL: IdlePose = {
   hipsShift: 0,
   spineRoll: 0,
   armRaise: 0,
+  gather: 0,
+  reach: 0,
+  cover: 0,
   chestPitch: 0,
+  shrug: 0,
   eyesClosed: 0,
   smile: 0,
   mouth: 0,
@@ -55,7 +67,7 @@ export const STILL: IdlePose = {
 export const IDLE_SECONDS: Record<IdleSlot, number> = {
   "idle.look_around": 4.5,
   "idle.shift_weight": 6,
-  "idle.stretch": 4,
+  "idle.stretch": 5.2,
   "idle.tilt_head": 3,
   "idle.yawn": 3.6,
 };
@@ -98,12 +110,31 @@ export function gesturePose(slot: Move, t: number, side: number): IdlePose {
       return { ...STILL, hipsShift: 0.04 * side * e, spineRoll: 0.05 * side * e, headRoll: -0.05 * side * e };
     }
     case "idle.stretch": {
-      const e = swell(t, total, 1.3, 1.2);
-      return { ...STILL, armRaise: 2.4 * e, chestPitch: -0.12 * e, headPitch: -0.18 * e, eyesClosed: smooth((e - 0.5) * 2), attention: e };
+      // Hands in to her shoulders, a push up until they meet over her head, a long pull to one side, and then she lets go.
+      const gather = swell(t, 2, 0.8, 0.4);
+      const reach = swell(t - 0.65, total - 0.65, 1.15, 1.25);
+      const pull = swell(t - 1.5, 2.6, 0.9, 0.9);
+      // Letting go, her shoulders and head sink a little below where they started.
+      const after = swell(t - 3.9, total - 3.9, 0.7, 0.6);
+      return {
+        ...STILL,
+        gather,
+        reach,
+        // Her arms come down by the outside, clear of her face.
+        armRaise: 1.5 * swell(t - 3.3, total - 3.3, 0.6, 1),
+        chestPitch: 0.06 * gather * (1 - reach) - 0.13 * reach + 0.05 * after,
+        headPitch: 0.1 * gather * (1 - reach) - 0.16 * reach + 0.08 * after,
+        spineRoll: 0.24 * side * pull,
+        headRoll: 0.08 * side * pull,
+        hipsShift: -0.03 * side * pull,
+        eyesClosed: smooth(reach * 1.5),
+        smile: 0.5 * swell(t - 3.4, total - 3.4, 0.7, 0.6),
+        attention: Math.max(gather, reach),
+      };
     }
     case "idle.tilt_head": {
       const e = swell(t, total, 0.6, 0.8);
-      return { ...STILL, headRoll: 0.3 * side * e, smile: 0.5 * e };
+      return { ...STILL, headRoll: 0.3 * side * e, spineRoll: -0.04 * side * e, shrug: 0.05 * e, smile: 0.5 * e };
     }
     case "idle.yawn": {
       // Breathing in slowly with her head going back, then letting it out and sinking a little.
@@ -116,7 +147,9 @@ export function gesturePose(slot: Move, t: number, side: number): IdlePose {
         headPitch: -0.24 * e + 0.12 * after,
         headRoll: 0.08 * side * e,
         chestPitch: -0.09 * e + 0.05 * after,
-        armRaise: 0.12 * e,
+        // A hand comes up just before her mouth is wide open, and goes down as she sinks.
+        cover: swell(t - 0.25, total - 0.45, 0.85, 0.8),
+        shrug: 0.08 * e,
         attention: e,
       };
     }

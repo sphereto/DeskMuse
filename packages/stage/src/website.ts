@@ -307,7 +307,8 @@ export async function start(model: string, options: { force?: boolean; gaveUp?: 
     });
     if (asked) {
       asked.t += dt;
-      body = gesturePose(asked.move, asked.t, 1);
+      // She stretches away from her speech bubble, which is on her right.
+      body = gesturePose(asked.move, asked.t, asked.move === "idle.stretch" ? -1 : 1);
       if (asked.t > MOVE_SECONDS[asked.move]) asked = null;
     }
     if (name === "due") body = { ...STILL, chestPitch: 0.1, headRoll: 0.07 * Math.sin(time * 1.3), smile: 0.4 };

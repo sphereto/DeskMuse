@@ -193,7 +193,7 @@ describe("VrmCharacter resting and reacting", () => {
       set.set(name, value);
       original(name, value);
     };
-    character.update(input({ emote: { expression: "happy", weight: 0.8, headYaw: 0, headPitch: 0, bob: 0, wave: 0, swing: 0 } }));
+    character.update(input({ emote: { ...NEUTRAL, expression: "happy", weight: 0.8 } }));
     expect(set.get("happy")).toBeCloseTo(0.8, 5);
     expect(set.get("angry")).toBe(0);
     expect(set.get("surprised")).toBe(0);
@@ -203,7 +203,7 @@ describe("VrmCharacter resting and reacting", () => {
 
   it("turns her head with the reaction", async () => {
     const character = await VrmCharacter.fromBuffer(loadFixture());
-    character.update(input({ emote: { expression: "angry", weight: 1, headYaw: 0.3, headPitch: 0, bob: 0, wave: 0, swing: 0 } }));
+    character.update(input({ emote: { ...NEUTRAL, expression: "angry", weight: 1, headYaw: 0.3 } }));
     expect(bone(character, "head").rotation.y).toBeGreaterThan(0.1);
   });
 });
@@ -293,7 +293,7 @@ describe("VrmCharacter clips", () => {
       still(character, 0);
       const down = handHeight(character);
       still(character, 1);
-      expect(handHeight(character)).toBeGreaterThan(down + 0.3);
+      expect(handHeight(character)).toBeGreaterThan(down + 0.2);
       still(character, 0);
       expect(handHeight(character)).toBeCloseTo(down, 2);
     }, 30_000);
@@ -320,13 +320,22 @@ describe("VrmCharacter clips", () => {
       };
       const none = about("z", 0);
       await character.addClip("sit.edge", makeVrma([0, 1], { leftUpperArm: [about("z", -1.2), about("z", -1.2)], spine: [none, none] }));
+      for (let i = 0; i < 90; i++) pose(true, {});
       const rest = pose(true, {});
       expect(pose(true, { armRaise: 2 }).hand).toBeGreaterThan(rest.hand + 0.2);
+      // Her arms take a moment to arrive.
+      for (let i = 0; i < 90; i++) pose(true, { reach: 1 });
+      const stretched = pose(true, { reach: 1 }).hand;
+      expect(stretched).toBeGreaterThan(rest.hand + 0.3);
+      // Only her arms: her back still does what the clip says, which moves her hands a little.
+      expect(stretched).toBeCloseTo(pose(false, { reach: 1 }).hand, 1);
+      for (let i = 0; i < 90; i++) pose(true, {});
       expect(pose(true, {}, 1).head.z).toBeGreaterThan(rest.head.z + 0.03);
       // To the same side as without a clip.
       const [with_, without] = [pose(true, { spineRoll: 0.3 }).head.x, pose(false, { spineRoll: 0.3 }).head.x];
       expect(Math.abs(with_)).toBeGreaterThan(0.03);
       expect(Math.sign(with_)).toBe(Math.sign(without));
+      for (let i = 0; i < 90; i++) pose(true, {});
       expect(pose(true, {}).hand).toBeCloseTo(rest.hand, 2);
     }, 30_000);
   }

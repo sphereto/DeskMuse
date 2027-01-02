@@ -66,3 +66,36 @@ do and eased over a few frames. A clip made on a slimmer body therefore still lo
 - It does not keep her hands out of each other, or out of her face. A clip has to get those right itself.
 - Seated, her hands lie on her thighs (`LAP` in `vrm.ts`) unless a `sit.edge` clip moves her arms.
 - Hair that the model gives no weight gets a little, so it falls when she bows her head.
+
+## Nothing starts and stops all at once
+
+`packages/stage/src/flow.ts` goes over every pose made in code: her head leads, then her chest, her arms, and her hands trail
+and settle last. Looking aside, her body joins in a moment after her head. Her hips, legs and feet are left out, or her feet
+would slide, and so are holding a picture and knocking, which must be exactly in place. Clips are played as they were made:
+put this overlap into them yourself.
+
+## Body language, standing and walking
+
+All of this is made in code and is replaced by a clip for the same moment.
+
+- `packages/stage/src/arms.ts`: places for her hands (in front, behind her back, on her hips, together at her chest, palms up,
+  over her mouth, one hand out, on her thighs). The angles were solved for on Koharu, like the ones for sitting.
+- `standing.ts`: what she does while she just stands. She changes about every 15 seconds.
+- `reactions.ts`: each reaction now has hands and a lean as well as a face. Hands on her hips when she is annoyed, together at
+  her chest when she is happy, palms up when she is startled, in front of her when she is upset. When she talks, how long the
+  line lasts picks the gesture. A reaction shorter than 0.9 s leaves her arms alone.
+- `gait.ts`: the walk. Her standing leg moves back exactly as fast as she walks, so the foot stays where it landed. The heel
+  lands first, the toes leave last, her hips turn and dip with each step and her shoulders turn the other way.
+- Yawning, a hand covers her mouth. On the floor she kneels with her feet under her. Picked up, her legs paddle.
+
+While she changes how she stands or sits, the Stage draws at the `IDLE` rate; at the resting rate the change would stutter.
+
+## Ways of sitting
+
+`packages/stage/src/sitting.ts` holds four ways of sitting on an edge: knees together with the toes turned in, one foot over the
+other with her hands on the edge, both legs to one side, and one leg over the other. She starts with the first and changes
+about every 16 seconds: a foot goes up and over, her hands follow, and she glances down at it. Asleep she stays as she is.
+A `sit.edge` clip replaces all of this.
+
+Stretching (`idle.stretch` in `idle.ts`) draws her hands in, pushes them up until they meet above her head, pulls to one side,
+and comes down by the outside. Over a `sit.edge` clip it borrows her arms and gives them back.

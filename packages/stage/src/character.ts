@@ -38,6 +38,8 @@ export interface CharacterInput {
   hold?: { weight: number; gap: number };
   /** Her right fist held up to the glass, 0 to 1. */
   knock?: number;
+  /** Picked up and dangling from the pointer, 0 to 1. */
+  held?: number;
   /** Animation clips to lay over the pose made in code. */
   clips: ClipLayer[];
 }
@@ -69,6 +71,8 @@ export interface Character {
   headPosition(target: THREE.Vector3): THREE.Vector3;
   /** World position of one of her fists, normally the right one. */
   fistPosition(target: THREE.Vector3, hand?: "left" | "right"): THREE.Vector3;
+  /** She is changing how she stands or sits, which needs more frames than resting does. */
+  readonly changing?: boolean;
   update(input: CharacterInput): void;
   /** Adds a .vrma file to a slot and returns its number there, from 0. Throws if it cannot be used. */
   addClip(slot: ClipSlot, buffer: ArrayBuffer): Promise<number>;

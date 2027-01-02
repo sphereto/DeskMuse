@@ -141,8 +141,8 @@ export class PlaceholderCharacter implements Character {
     this.head.rotation.x += input.idle.headPitch;
     this.head.rotation.y += input.idle.headYaw;
     this.head.rotation.z = input.idle.headRoll;
-    this.arms[0]!.rotation.z = -input.idle.armRaise;
-    this.arms[1]!.rotation.z = input.idle.armRaise;
+    this.arms[0]!.rotation.z = -Math.max(input.idle.armRaise, 2.6 * input.idle.reach);
+    this.arms[1]!.rotation.z = Math.max(input.idle.armRaise, 2.6 * input.idle.reach);
     if (input.dance) {
       this.arms[0]!.rotation.z -= input.dance.leftArm;
       this.arms[1]!.rotation.z += input.dance.rightArm;

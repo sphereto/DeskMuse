@@ -4,6 +4,8 @@
 // lives here, as a pure function of the kind and the time, so it can be tested without drawing anything. Real
 // animation clips replace the head and body movement later (Slice 4); the kinds stay the same.
 
+import type { ArmPoseName } from "./arms";
+
 /** The expressions every VRM model has (VRM 1.0 preset names). */
 export type Expression = "happy" | "angry" | "surprised" | "relaxed" | "sad";
 
@@ -22,11 +24,17 @@ export interface Emote {
   /** How far one hand is raised to wave, 0 to 1, and where the hand is in its swing (-1 to 1). */
   wave: number;
   swing: number;
+  /** What her hands do about it, and how much, 0 to 1. */
+  arms: ArmPoseName | null;
+  armsWeight: number;
+  /** Chest forward (radians), and shoulders lifted. */
+  lean: number;
+  shrug: number;
   /** Faces on top of `expression`: what her words feel like (see `MoodFace`), 0 to 1 each. */
   faces?: Partial<Record<Expression, number>>;
 }
 
-export const NEUTRAL: Emote = { expression: null, weight: 0, headYaw: 0, headPitch: 0, bob: 0, wave: 0, swing: 0 };
+export const NEUTRAL: Emote = { expression: null, weight: 0, headYaw: 0, headPitch: 0, bob: 0, wave: 0, swing: 0, arms: null, armsWeight: 0, lean: 0, shrug: 0 };
 
 /** 0 to 1 and back to 0: eases in over `attack`, holds, eases out over `release` (all in seconds). */
 export function envelope(elapsedS: number, durationS: number, attack: number, release: number): number {
@@ -50,24 +58,29 @@ interface Recipe {
   hop?: [number, number];
   /** Slow side-to-side sway (radians). */
   sway?: number;
+  /** What her hands do. With more than one, how long the reaction lasts picks, so she is not always the same. */
+  arms?: readonly (ArmPoseName | null)[];
+  /** Chest forward, and shoulders lifted (radians). */
+  lean?: number;
+  shrug?: number;
   /** Raises a hand and waves it. */
   wave?: boolean;
 }
 
 const RECIPES: Record<string, Recipe> = {
-  notice: { expression: "surprised", weight: 0.6, pitch: -0.12 },
-  huff: { expression: "angry", weight: 0.55, shake: [0.28, 16] },
-  annoyed: { expression: "angry", weight: 0.95, shake: [0.2, 12], pitch: 0.16 },
-  upset: { expression: "sad", weight: 0.9, pitch: 0.2 },
-  happy: { expression: "happy", weight: 1, nod: [0.07, 7], hop: [0.012, 9] },
-  groggy: { expression: "relaxed", weight: 0.6, pitch: 0.28, sway: 0.12 },
+  notice: { expression: "surprised", weight: 0.6, pitch: -0.12, lean: -0.05, shrug: 0.06 },
+  huff: { expression: "angry", weight: 0.55, shake: [0.28, 16], arms: ["hips"], lean: 0.05 },
+  annoyed: { expression: "angry", weight: 0.95, shake: [0.2, 12], pitch: 0.16, arms: ["hips"], lean: 0.1, shrug: 0.05 },
+  upset: { expression: "sad", weight: 0.9, pitch: 0.2, arms: ["front"], lean: 0.08, shrug: 0.08 },
+  happy: { expression: "happy", weight: 1, nod: [0.07, 7], hop: [0.012, 9], arms: ["chest"], shrug: 0.1 },
+  groggy: { expression: "relaxed", weight: 0.6, pitch: 0.28, sway: 0.12, lean: 0.08 },
   // She turns to you while she answers: a soft smile and a small attentive nod.
-  talk: { expression: "relaxed", weight: 0.45, nod: [0.05, 5], pitch: -0.03 },
+  talk: { expression: "relaxed", weight: 0.45, nod: [0.05, 5], pitch: -0.03, arms: ["tell", null, "chest"], lean: 0.03 },
   // After a fall: a start and a little hop, or woozy and swaying.
   // Something is due: she waves to catch your eye.
   alert: { expression: "happy", weight: 0.8, hop: [0.015, 8], wave: true },
-  startled: { expression: "surprised", weight: 0.9, pitch: -0.1, hop: [0.02, 10] },
-  dizzy: { expression: "sad", weight: 0.5, pitch: 0.2, sway: 0.25, shake: [0.1, 5] },
+  startled: { expression: "surprised", weight: 0.9, pitch: -0.1, hop: [0.02, 10], arms: ["palms"], lean: -0.1, shrug: 0.14 },
+  dizzy: { expression: "sad", weight: 0.5, pitch: 0.2, sway: 0.25, shake: [0.1, 5], lean: 0.06 },
 };
 
 /** The look at `elapsedMs` into a reaction of `kind` that lasts `durationMs`. Unknown kinds are a plain face. */
@@ -81,6 +94,7 @@ export function emoteFor(kind: string, elapsedMs: number, durationMs: number): E
   const nod = recipe.nod ? Math.sin(t * recipe.nod[1]) * recipe.nod[0] : 0;
   const sway = recipe.sway ? Math.sin(t * 2.2) * recipe.sway : 0;
   const hop = recipe.hop ? Math.abs(Math.sin(t * recipe.hop[1])) * recipe.hop[0] : 0;
+  const arms = recipe.arms?.[Math.floor(durationMs / 10) % recipe.arms.length] ?? null;
   return {
     expression: recipe.expression,
     weight: recipe.weight * e,
@@ -89,6 +103,11 @@ export function emoteFor(kind: string, elapsedMs: number, durationMs: number): E
     bob: hop * e,
     wave: recipe.wave ? envelope(t, total, 0.4, Math.min(0.6, total / 2)) : 0,
     swing: recipe.wave ? Math.sin(t * 9) : 0,
+    arms,
+    // Arms are heavier than a face. In a very short reaction they would only twitch.
+    armsWeight: arms && total >= 0.9 ? envelope(t, total, 0.35, Math.min(0.55, total / 2)) * (arms === "tell" ? 0.9 + 0.1 * Math.sin(t * 4) : 1) : 0,
+    lean: (recipe.lean ?? 0) * e,
+    shrug: (recipe.shrug ?? 0) * e,
   };
 }
 
