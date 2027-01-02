@@ -26,8 +26,9 @@ fn is_step(text: &str, now_ms: u64, has_app: HasApp) -> bool {
         Some(Request::Remind { .. } | Request::Timer { .. } | Request::Todo(_) | Request::Show) => {
             return true;
         }
+        // "What's the weather" could also be about a note, which only the planner knows.
+        Some(Request::Recall(_)) | None => {}
         Some(_) => return false,
-        None => {}
     }
     match quick::parse(text, now_ms, &TimeZone::UTC) {
         Some(Quick::Open { name, .. }) => has_app(&name),
@@ -256,6 +257,12 @@ mod tests {
 
     fn steps(text: &str) -> Option<Vec<String>> {
         several(text, 0, &has)
+    }
+
+    #[test]
+    fn questions_and_the_computer_are_steps_too() {
+        let found = several("what's the weather and lock my pc", 0, &|_| false);
+        assert_eq!(found.map(|s| s.len()), Some(2));
     }
 
     #[test]

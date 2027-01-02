@@ -62,3 +62,4 @@ supersede them with a new ADR.
 | 0044 | An unsigned installer for one user, and releases made by hand | Accepted |
 | 0045 | She looks out from behind windows | Accepted |
 | 0046 | She sits on windows without gravity | Accepted |
+| 0047 | Small things she does to the PC without asking | Accepted |

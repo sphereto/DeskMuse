@@ -36,6 +36,13 @@ pub enum Request {
     AskWhat(Found),
     /// Something else is missing: what to ask or say.
     Unclear(&'static str),
+    /// "Remember that my passport is in the blue drawer".
+    Note(String),
+    /// "Where is my passport?": only an answer if there is a note with these words.
+    Recall(String),
+    /// "Forget what I said about my passport".
+    DropNote(String),
+    ShowNotes,
     Show,
     /// How long the running timers have to go.
     TimeLeft,
@@ -153,7 +160,7 @@ const POLITE: [&str; 20] = [
     "id like you to",
     "just",
 ];
-const REMIND: [&str; 24] = [
+const REMIND: [&str; 25] = [
     "dont forget to remind me",
     "remind me",
     "set a reminder",
@@ -174,6 +181,7 @@ const REMIND: [&str; 24] = [
     "poke me",
     "alert me",
     "i have to remember to",
+    "remember to",
     "i need to remember to",
     "i must remember to",
     "i must not forget to",
@@ -427,6 +435,116 @@ fn cancel(w: &Words, i: usize) -> Option<Wanted> {
     })
 }
 
+/// "Remember that the spare key is under the mat", "where is the spare key?".
+fn note(w: &Words, i: usize) -> Option<Request> {
+    let all = w.low.len();
+    let whole = |phrases: &[&str]| phrases.iter().any(|p| w.starts(i, p) == Some(all));
+    if whole(&[
+        "my notes",
+        "show my notes",
+        "what are my notes",
+        "read my notes",
+        "what did i tell you to remember",
+        "what did i ask you to remember",
+    ]) {
+        return Some(Request::ShowNotes);
+    }
+    let dropped = w.any(
+        i,
+        &[
+            "forget what i said about",
+            "forget what i told you about",
+            "forget the note about",
+            "delete the note about",
+            "remove the note about",
+            "delete my note about",
+            "forget about",
+        ],
+    );
+    if let Some(next) = dropped.filter(|n| *n < all) {
+        return Some(Request::DropNote(subject(w, next, all, &[])));
+    }
+    let sure = w.any(
+        i,
+        &[
+            "make a note that",
+            "make a note of",
+            "make a note",
+            "take a note that",
+            "take a note",
+            "note that",
+            "note to self",
+            "write down that",
+            "write down",
+        ],
+    );
+    let told = w.any(i, &["remember that", "dont forget that", "remember"]);
+    if let Some(next) = sure.or(told) {
+        // "Remember that time we ..." and "remember when" are talk; her own memory takes "my name is" and "I like".
+        let talk = [
+            "time", "day", "night", "one", "when", "me", "how", "us", "this", "what", "to",
+        ];
+        let learned = [
+            "my name is",
+            "call me",
+            "i like",
+            "i love",
+            "i hate",
+            "i live",
+            "im",
+            "i am",
+            "i work",
+            "my birthday is",
+        ];
+        if sure.is_none() && (talk.contains(&w.at(next)) || w.any(next, &learned).is_some()) {
+            return None;
+        }
+        // Without "that", it has to say something about something.
+        let says = (next..all).any(|n| {
+            matches!(
+                w.at(n),
+                "is" | "are" | "was" | "has" | "in" | "at" | "on" | "under"
+            )
+        });
+        let text = w.raw.get(next..)?.join(" ");
+        let text = text.trim_matches([':', '-', ',', '.', ' ']).to_string();
+        let enough = all - next >= if sure.is_some() { 1 } else { 3 };
+        return (enough && (says || sure.is_some())).then_some(Request::Note(text));
+    }
+    let next = w
+        .any(
+            i,
+            &["do you remember", "remind me", "what did you say about"],
+        )
+        .unwrap_or(i);
+    let asked = w.any(
+        next,
+        &[
+            "where did i put",
+            "where did i leave",
+            "where did i park",
+            "where do i keep",
+            "where is",
+            "where are",
+            "wheres",
+            "what is",
+            "what are",
+            "whats",
+            "who is",
+            "whos",
+            "when is",
+            "whens",
+            "what did i say about",
+            "what did i tell you about",
+            "what do you know about",
+            "do you know where",
+        ],
+    )?;
+    // About the user's own things. "What is love" is talk.
+    let own = (next..all).any(|n| matches!(w.at(n), "my" | "our" | "i" | "the"));
+    own.then(|| Request::Recall(w.low[asked..].join(" ")))
+}
+
 /// "Make it 6", "no, at half past", "push it back ten minutes".
 fn change(w: &Words, i: usize) -> Option<Request> {
     if let Some(next) = w.any(
@@ -490,6 +608,18 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
 
 /// The same, for someone whose habits she knows.
 pub fn parse_for(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> Option<Request> {
+    let found = parse_exactly(text, now_ms, zone, habits);
+    // A time she could not read may only be misspelled.
+    if matches!(found, None | Some(Request::AskWhen { .. }))
+        && let Some(mended) = crate::mend::mend(text)
+        && let Some(better) = parse_exactly(&mended, now_ms, zone, habits)
+    {
+        return Some(better);
+    }
+    found
+}
+
+fn parse_exactly(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> Option<Request> {
     let here = Here {
         now_ms,
         zone,
@@ -645,6 +775,9 @@ pub fn parse_for(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> O
     }
     if let Some(wanted) = cancel(&w, i) {
         return Some(Request::Cancel(wanted));
+    }
+    if let Some(request) = note(&w, i) {
+        return Some(request);
     }
     if let Some(request) = change(&w, i) {
         return Some(request);
@@ -997,6 +1130,22 @@ mod tests {
             };
             assert_eq!(got, meant, "{said}");
         }
+    }
+
+    #[test]
+    fn typing_mistakes() {
+        assert_eq!(
+            remind("remnd me tommorow at 9 to call Ana"),
+            "call Ana | tomorrow at 9:00 AM | Once"
+        );
+        assert_eq!(
+            remind("remind me to call Ana tmrw"),
+            "call Ana | tomorrow at 9:00 AM | Once"
+        );
+        assert_eq!(
+            remind("remember to call Ana at 5"),
+            "call Ana | today at 5:00 PM | Once"
+        );
     }
 
     #[test]

@@ -27,6 +27,28 @@ pub fn open_url(url: &str) -> Result<(), String> {
     })
 }
 
+/// Opens a page of the Windows settings, such as "bluetooth". Only letters and dashes, so nothing else can be reached.
+pub fn open_settings(page: &str) -> Result<(), String> {
+    if !page.chars().all(|c| c.is_ascii_lowercase() || c == '-') {
+        return Err("That is not a settings page".into());
+    }
+    imp::open(&App {
+        name: "the settings".into(),
+        target: format!("ms-settings:{page}").into(),
+    })
+}
+
+/// Opens a folder in Explorer. Never a file, which could be a program.
+pub fn open_folder(folder: &std::path::Path) -> Result<(), String> {
+    if !folder.is_dir() {
+        return Err("I can\u{2019}t find that folder".into());
+    }
+    imp::open(&App {
+        name: "the folder".into(),
+        target: folder.into(),
+    })
+}
+
 #[cfg(windows)]
 mod imp {
     use super::App;

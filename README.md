@@ -19,6 +19,11 @@ Koharu lives on your Windows desktop. She talks and listens, keeps your reminder
 | “tidy my downloads” | Sort the files into folders once you say yes, and put them back if you ask |
 | Drop a document on her: “summarize it” | Read it and tell you what matters (needs an AI) |
 | “volume up”, “mute the sound” | Change your PC's volume |
+| “pause the music”, “next song” | Control what's playing |
+| “lock my PC”, “take a screenshot”, “open Bluetooth settings” | Do it |
+| “remember that my passport is in the blue drawer” | Tell you when you ask “where is my passport?” |
+| “what time is it in Tokyo?”, then “and in London?” | Tell you both |
+| “how many days until Christmas?”, “10 miles in km”, “20% off 50” | Work it out |
 
 Type to her, or hold **Ctrl+Alt+Space** and speak. Chatting with an AI model is optional: Anthropic, or an OpenAI-style service such as a local Ollama.
 

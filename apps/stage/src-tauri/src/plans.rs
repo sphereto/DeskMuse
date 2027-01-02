@@ -3,7 +3,7 @@
 
 use memory::Memory;
 use planner::talk::Talk;
-use planner::{Kind, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, when_text};
+use planner::{Kind, Note, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, when_text};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -59,6 +59,7 @@ pub struct ReminderView {
 pub struct PlansView {
     reminders: Vec<ReminderView>,
     todos: Vec<Todo>,
+    notes: Vec<Note>,
     /// False when nothing will survive quitting (no data folder, or her memory is locked).
     saved: bool,
     problem: Option<String>,
@@ -94,7 +95,9 @@ impl Plans {
 
     /// Reads the saved file, if it can be read now. What is waiting is said again.
     pub fn reload(&mut self, memory: &Memory) {
-        let empty = self.planner.reminders.is_empty() && self.planner.todos.is_empty();
+        let empty = self.planner.reminders.is_empty()
+            && self.planner.todos.is_empty()
+            && self.planner.notes.is_empty();
         if !empty {
             return;
         }
@@ -247,6 +250,7 @@ impl Plans {
                 })
                 .collect(),
             todos: self.planner.todos.clone(),
+            notes: self.planner.notes.clone(),
             saved: memory.is_saved() && !memory.is_locked(),
             problem,
         }

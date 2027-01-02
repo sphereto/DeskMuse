@@ -122,6 +122,17 @@
     </form>
   </Card>
 
+  <Card title="Notes">
+    {#each view?.notes ?? [] as n (n.id)}
+      <Row tall>
+        <div class="grow">{n.text}</div>
+        <Button kind="quiet" aria-label="Delete: {n.text}" onclick={() => send({ type: "remove", id: n.id })}>Delete</Button>
+      </Row>
+    {:else}
+      <Row><span class="muted">Say “remember that my passport is in the blue drawer”.</span></Row>
+    {/each}
+  </Card>
+
   <p class="note" role="status">{message}</p>
   <p class="note">You can also just say “remind me to call mom after dinner” or “add milk to my list”.</p>
 </Page>

@@ -23,6 +23,7 @@ export function repeatFrom(choice: string, atMs: number): Repeat {
 export interface PlansView {
   reminders: { id: number; text: string; atMs: number; every: string; ringing: boolean }[];
   todos: { id: number; text: string; done: boolean }[];
+  notes: { id: number; text: string }[];
   saved: boolean;
   problem: string | null;
 }

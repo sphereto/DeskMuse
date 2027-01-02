@@ -77,6 +77,7 @@ function demoBridge(): PanelBridge {
       { id: 4, text: "Milk", done: false },
       { id: 5, text: "Send the report", done: true },
     ],
+    notes: [{ id: 6, text: "My passport is in the blue drawer" }],
   };
   const fact = (id: number, sentence: string, archived = false) => ({
     id,

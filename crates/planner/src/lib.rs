@@ -5,9 +5,12 @@
 //! [`Planner::from_json`].
 
 pub mod dropped;
+mod facts;
 pub mod loose;
+mod mend;
 pub mod phrase;
 pub mod quick;
+mod sums;
 pub mod talk;
 pub mod times;
 pub mod weather;
@@ -92,6 +95,14 @@ pub struct Todo {
     pub done: bool,
 }
 
+/// Something to remember: "my passport is in the blue drawer".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Note {
+    pub id: u64,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Planner {
@@ -99,6 +110,8 @@ pub struct Planner {
     next_id: u64,
     pub reminders: Vec<Reminder>,
     pub todos: Vec<Todo>,
+    #[serde(default)]
+    pub notes: Vec<Note>,
     /// When dinner, bedtime and so on are for the user, as far as they said.
     #[serde(default)]
     pub habits: times::Habits,
@@ -181,12 +194,27 @@ impl Planner {
         Ok(id)
     }
 
-    /// Removes a reminder or a to-do.
+    pub fn add_note(&mut self, text: &str) -> Result<u64, String> {
+        let text = tidy(text);
+        if text.is_empty() {
+            return Err("say what to remember".into());
+        }
+        if self.notes.len() >= MAX_ITEMS {
+            return Err("I can\u{2019}t keep any more notes".into());
+        }
+        let id = self.new_id();
+        self.notes.push(Note { id, text });
+        Ok(id)
+    }
+
+    /// Removes a reminder, a to-do or a note.
     pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.reminders.len() + self.todos.len();
+        let count = |p: &Self| p.reminders.len() + p.todos.len() + p.notes.len();
+        let before = count(self);
         self.reminders.retain(|r| r.id != id);
         self.todos.retain(|t| t.id != id);
-        before != self.reminders.len() + self.todos.len()
+        self.notes.retain(|n| n.id != id);
+        before != count(self)
     }
 
     pub fn set_todo_done(&mut self, id: u64, done: bool) -> bool {

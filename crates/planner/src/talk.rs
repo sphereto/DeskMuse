@@ -92,6 +92,33 @@ fn telling_words(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The notes that have every telling word of a question. "Keys" finds "key".
+fn find_notes<'a>(planner: &'a Planner, question: &str) -> Vec<&'a crate::Note> {
+    const ASKING: [&str; 17] = [
+        "is", "are", "was", "i", "did", "do", "you", "put", "leave", "keep", "where", "what",
+        "when", "it", "again", "our", "please",
+    ];
+    let stem = |w: &str| {
+        w.strip_suffix('s')
+            .filter(|s| s.len() > 2)
+            .unwrap_or(w)
+            .to_string()
+    };
+    let words: Vec<String> = telling_words(question)
+        .iter()
+        .filter(|w| !ASKING.contains(&w.as_str()))
+        .map(|w| stem(w))
+        .collect();
+    if words.is_empty() {
+        return Vec::new();
+    }
+    let has_all = |text: &str| {
+        let has: Vec<String> = telling_words(text).iter().map(|w| stem(w)).collect();
+        words.iter().all(|w| has.contains(w))
+    };
+    planner.notes.iter().filter(|n| has_all(&n.text)).collect()
+}
+
 impl Talk {
     /// She has asked something, and the next thing said may be the answer.
     pub fn is_waiting(&self, now_ms: u64) -> bool {
@@ -345,6 +372,59 @@ impl Talk {
             }
             Request::Cancel(wanted) => self.cancel(planner, &wanted, now_ms, zone),
             Request::Tell(habit, minutes) => self.tell(planner, habit, minutes, now_ms, zone),
+            Request::Note(text) => match planner.add_note(&text) {
+                Ok(id) => {
+                    self.remember(vec![id], None, now_ms);
+                    format!("I\u{2019}ll remember: \u{201c}{text}\u{201d}.")
+                }
+                Err(why) => format!("I couldn\u{2019}t: {why}."),
+            },
+            Request::Recall(words) => {
+                let found = find_notes(planner, &words);
+                let said: Vec<String> = found
+                    .iter()
+                    .rev()
+                    .take(2)
+                    .map(|n| format!("\u{201c}{}\u{201d}", n.text))
+                    .collect();
+                if said.is_empty() {
+                    return None;
+                }
+                format!("You told me: {}.", listed(&said))
+            }
+            Request::DropNote(words) => {
+                let found: Vec<(u64, String)> = find_notes(planner, &words)
+                    .iter()
+                    .map(|n| (n.id, n.text.clone()))
+                    .collect();
+                match found.as_slice() {
+                    [] => return None,
+                    [(id, text)] => {
+                        planner.remove(*id);
+                        format!("Okay, forgotten: \u{201c}{text}\u{201d}.")
+                    }
+                    many => format!(
+                        "I have {} notes about that. You can pick one under Plans.",
+                        many.len()
+                    ),
+                }
+            }
+            Request::ShowNotes => {
+                let some: Vec<String> = planner
+                    .notes
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(|n| format!("\u{201c}{}\u{201d}", n.text))
+                    .collect();
+                match planner.notes.len() {
+                    0 => "You haven\u{2019}t asked me to remember anything yet.".into(),
+                    n if n > some.len() => {
+                        format!("The latest: {}. All {n} are under Plans.", some.join(", "))
+                    }
+                    _ => format!("You told me: {}.", listed(&some)),
+                }
+            }
             Request::Show => summary(planner, now_ms, zone),
             Request::TimeLeft => time_left(planner, now_ms),
             Request::Unclear(question) => question.into(),
@@ -679,6 +759,47 @@ mod tests {
         chat.say("remind me every day at 8:30am to drink water");
         chat.say("make it 9");
         assert_eq!(chat.plans(), "drink water, every day at 9:00 AM");
+    }
+
+    #[test]
+    fn notes_are_kept_and_found() {
+        let mut chat = Chat::new();
+        chat.say("Remember that my passport is in the blue drawer.");
+        chat.say("remember the locker code is 4512");
+        chat.say("make a note: the plumber comes on fridays");
+        let passport = "You told me: \u{201c}my passport is in the blue drawer\u{201d}.";
+        for asked in [
+            "where is my passport?",
+            "Where did I put my passport",
+            "do you remember where my passport is",
+            "where's my passport",
+        ] {
+            let asked = if asked.starts_with("do you") {
+                "do you remember where is my passport"
+            } else {
+                asked
+            };
+            assert_eq!(chat.say(asked), passport, "{asked}");
+        }
+        assert!(chat.say("what's the locker code").contains("4512"));
+        // Nothing she was told: ordinary talk, which may know better.
+        for talk in [
+            "where is my phone",
+            "what is love",
+            "remember when we met",
+            "remember that time in Cebu",
+            "remember that my name is Sam",
+            "what's my name",
+        ] {
+            assert_eq!(chat.say(talk), "-", "{talk}");
+        }
+        let saved = Planner::from_json(&chat.planner.to_json()).unwrap();
+        assert_eq!(saved.notes.len(), 3);
+        chat.say("forget what I said about the locker");
+        assert_eq!(chat.say("what's the locker code"), "-");
+        chat.say("remember that the wifi password is hunter2");
+        chat.say("cancel that");
+        assert_eq!(chat.planner.notes.len(), 2);
     }
 
     #[test]

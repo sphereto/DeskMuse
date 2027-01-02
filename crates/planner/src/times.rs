@@ -388,7 +388,7 @@ fn digital(w: &Words, i: usize) -> Option<(Clock, usize)> {
     ))
 }
 
-fn weekday(word: &str) -> Option<Weekday> {
+pub(crate) fn weekday(word: &str) -> Option<Weekday> {
     match word {
         "monday" => Some(Weekday::Monday),
         "tuesday" => Some(Weekday::Tuesday),
@@ -1109,6 +1109,57 @@ pub(crate) fn in_a_row(w: &Words, start: usize, stop: usize) -> Option<(Vec<Stri
     None
 }
 
+/// A day on its own, as in "how many days until friday": the next one, or the one in the year that was said.
+pub(crate) fn day_of(w: &Words, i: usize, today: Date) -> Option<(Date, usize)> {
+    let mut day = Day::default();
+    let named = holiday(w, i).map(|((number, month), end)| {
+        day.date = Some((number, Some(month)));
+        end
+    });
+    // "The 15th" is a day here, without the "on".
+    let plain = || {
+        let at = w.any(i, &["the"]).unwrap_or(i);
+        Some((day_number(w.at(at), false)?, at + 1))
+    };
+    let end = match named.or_else(|| day_words(w, i, &mut day)) {
+        Some(end) => end,
+        None if w.at(i) == "yesterday" => return Some((today.yesterday().ok()?, i + 1)),
+        None => {
+            let (number, end) = plain()?;
+            day.date = Some((number, None));
+            end
+        }
+    };
+    if day.repeat.is_some() || day.part.is_some() {
+        return None;
+    }
+    if let Some(offset) = day.offset {
+        return Some((days_after(today, offset)?, end));
+    }
+    if day.weekday.is_some() || day.next_week {
+        let wanted = day.weekday.unwrap_or(Weekday::Monday);
+        let date = (1..=7).find_map(|n| days_after(today, n).filter(|d| d.weekday() == wanted))?;
+        return Some((date, end));
+    }
+    let (number, month) = day.date?;
+    if let Some(month) = month
+        && let Some(year) = w
+            .at(end)
+            .parse::<i16>()
+            .ok()
+            .filter(|y| (1000..=9999).contains(y))
+    {
+        return Some((Date::new(year, month, number).ok()?, end + 1));
+    }
+    let first = today.first_of_month();
+    let date = (0..=96i64)
+        .filter_map(|n| first.checked_add(jiff::Span::new().months(n)).ok())
+        .filter(|d| month.is_none_or(|m| d.month() == m))
+        .filter_map(|d| Date::new(d.year(), d.month(), number).ok())
+        .find(|d| *d >= today)?;
+    Some((date, end))
+}
+
 /// A time worked out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Found {
@@ -1118,7 +1169,7 @@ pub struct Found {
 }
 
 /// A date and minutes after its midnight (which may run into the next day) as milliseconds.
-fn moment(date: Date, minutes: u32, zone: &TimeZone) -> Option<u64> {
+pub(crate) fn moment(date: Date, minutes: u32, zone: &TimeZone) -> Option<u64> {
     let date = days_after(date, u64::from(minutes / DAY_MIN))?;
     let (h, m) = (minutes % DAY_MIN / 60, minutes % 60);
     let at = ClockTime::new(i8::try_from(h).ok()?, i8::try_from(m).ok()?, 0, 0).ok()?;

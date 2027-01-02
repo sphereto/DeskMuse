@@ -9,6 +9,7 @@ pub mod apps;
 pub mod autostart;
 pub mod clipboard;
 pub mod credential;
+pub mod desktop;
 pub mod front;
 pub mod idle;
 pub mod mic;

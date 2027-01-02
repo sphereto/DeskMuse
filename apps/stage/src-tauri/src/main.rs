@@ -1004,6 +1004,7 @@ fn main() {
         .manage(listen::Listening::default())
         // Closing the chat window must never leave the microphone open.
         .manage(quick::LastPicture::default())
+        .manage(quick::Context::default())
         .manage(speech_setup::Download::default())
         .on_window_event(|window, event| {
             // She turns sky blue while something is held over her.

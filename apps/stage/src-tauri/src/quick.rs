@@ -3,19 +3,91 @@
 use egress::{Gateway, Policy, net::UreqTransport};
 use planner::TimeZone;
 use planner::dropped::size_text;
-use planner::quick::{Picture, Quick, Volume, find_app, parse};
+use planner::quick::{Folder, Media, Mind, Pc, Picture, Quick, Volume, find_app};
 use planner::weather::{encode, forecast_url, pick_place, place_url, report};
-use platform_win::apps;
+use platform_win::desktop::{self, Shortcut};
 use platform_win::volume::{self, Key};
+use platform_win::{apps, music::Music, power};
 use shrink::{ImageFormat, Job};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 use std::time::Instant;
 use tauri::{AppHandle, Manager};
 
+/// What the last quick question was about, for "and tomorrow?".
+#[derive(Default)]
+pub struct Context(Mutex<Mind>);
+
+/// `done`, or why it could not be done.
+fn outcome(result: Result<(), String>, done: impl Into<String>) -> String {
+    match result {
+        Ok(()) => done.into(),
+        Err(why) => format!("{why}."),
+    }
+}
+
+fn control_music(what: Media) -> String {
+    // The key only switches between the two, so "pause" must not start anything.
+    let playing = Music::new().playing();
+    let (key, done) = match what {
+        Media::Pause if !playing => return "Nothing is playing.".into(),
+        Media::Play if playing => return "It\u{2019}s already playing.".into(),
+        Media::Pause => (Key::PlayPause, "Paused."),
+        Media::Play => (Key::PlayPause, "Here you go."),
+        Media::Next => (Key::Next, "Next one!"),
+        Media::Previous => (Key::Previous, "Going back one."),
+    };
+    outcome(volume::press(key), done)
+}
+
+fn control_pc(handle: &AppHandle, what: Pc) -> String {
+    match what {
+        Pc::Lock => outcome(desktop::lock(), "Locked. See you soon!"),
+        Pc::Screenshot => outcome(
+            desktop::press(Shortcut::Screenshot),
+            "Got it. It\u{2019}s in Pictures, under Screenshots.",
+        ),
+        Pc::ShowDesktop => outcome(
+            desktop::press(Shortcut::ShowDesktop),
+            "There\u{2019}s your desktop.",
+        ),
+        Pc::Battery => match power::battery() {
+            Some((level, true)) => format!("{level}%, and it\u{2019}s plugged in."),
+            Some((level, false)) if level <= 20 => format!("Only {level}%. Time to plug it in!"),
+            Some((level, false)) => format!("{level}%."),
+            None => "This PC doesn\u{2019}t seem to have a battery.".into(),
+        },
+        Pc::Folder(folder) => {
+            let path = handle.path();
+            let (name, found) = match folder {
+                Folder::Downloads => ("Downloads", path.download_dir()),
+                Folder::Documents => ("Documents", path.document_dir()),
+                Folder::Desktop => ("Desktop", path.desktop_dir()),
+                Folder::Pictures => ("Pictures", path.picture_dir()),
+                Folder::Music => ("Music", path.audio_dir()),
+                Folder::Videos => ("Videos", path.video_dir()),
+            };
+            match found {
+                Ok(dir) => outcome(apps::open_folder(&dir), format!("Opening {name}.")),
+                Err(_) => format!("I can\u{2019}t find your {name} folder."),
+            }
+        }
+        Pc::Settings(title, page) => outcome(
+            apps::open_settings(page),
+            format!("Opening the {title} settings."),
+        ),
+    }
+}
+
 /// Her answer, or `None` if this is not a quick command.
 pub fn answer(handle: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
-    match parse(text, now_ms, &TimeZone::system())? {
+    let asked = handle
+        .state::<Context>()
+        .0
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .hear(text, now_ms, &TimeZone::system());
+    match asked? {
         Quick::Say(line) => Some(line),
         Quick::Open { name, sure } => {
             let installed = apps::installed();
@@ -66,6 +138,12 @@ pub fn answer(handle: &AppHandle, text: &str, now_ms: u64) -> Option<String> {
                 Err(e) => format!("{e}."),
             })
         }
+        Quick::VolumeTo(percent) => Some(outcome(
+            volume::set(percent),
+            format!("Volume at {percent}%."),
+        )),
+        Quick::Media(what) => Some(control_music(what)),
+        Quick::Pc(what) => Some(control_pc(handle, what)),
         Quick::Search(query) => {
             let url = format!("https://www.google.com/search?q={}", encode(&query));
             Some(match apps::open_url(&url) {
