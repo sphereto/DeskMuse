@@ -2,10 +2,8 @@
 //! The rules live in the `planner` crate; this joins it to the computer's clock and time zone and to her memory's key.
 
 use memory::Memory;
-use planner::phrase::{self, Request};
-use planner::{
-    Kind, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, duration_text, when_text,
-};
+use planner::talk::Talk;
+use planner::{Kind, Planner, Reminder, Repeat, TimeZone, Todo, clock_text, when_text};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -79,15 +77,15 @@ pub struct Due {
 
 pub struct Plans {
     planner: Planner,
-    /// The last thing added from the chat, for "cancel that".
-    last_added: Option<u64>,
+    /// Her side of a conversation about plans.
+    talk: Talk,
 }
 
 impl Plans {
     pub fn open(memory: &Memory) -> Self {
         let mut plans = Self {
             planner: Planner::new(),
-            last_added: None,
+            talk: Talk::default(),
         };
         plans.reload(memory);
         plans
@@ -122,7 +120,7 @@ impl Plans {
     }
 
     pub fn is_ringing(&self) -> bool {
-        self.planner.reminders.iter().any(|r| r.is_ringing())
+        self.planner.is_ringing()
     }
 
     /// Whatever has come due. Each call counts as having said it.
@@ -146,21 +144,9 @@ impl Plans {
 
     /// Ticks off everything that is ringing, or puts it off. False if nothing was.
     pub fn answer(&mut self, memory: &Memory, snooze: Option<u32>, now_ms: u64) -> bool {
-        let ringing: Vec<u64> = self
-            .planner
-            .reminders
-            .iter()
-            .filter(|r| r.is_ringing())
-            .map(|r| r.id)
-            .collect();
-        for id in &ringing {
-            match snooze {
-                Some(minutes) => self.planner.snooze(*id, now_ms, minutes),
-                None => self.planner.done(*id, now_ms, &TimeZone::system()),
-            };
-        }
-        self.save_if(memory, !ringing.is_empty());
-        !ringing.is_empty()
+        let answered = self.planner.answer(snooze, now_ms, &TimeZone::system());
+        self.save_if(memory, answered);
+        answered
     }
 
     fn save_if(&self, memory: &Memory, changed: bool) {
@@ -202,147 +188,18 @@ impl Plans {
         })
     }
 
+    /// The next thing said may answer her own question, so it stays on this PC.
+    pub fn is_waiting(&self, now_ms: u64) -> bool {
+        self.talk.is_waiting(now_ms)
+    }
+
     /// Carries out a request typed in the chat, returning her answer. `None` means it was ordinary talk.
     pub fn chat(&mut self, memory: &Memory, text: &str, now_ms: u64) -> Option<String> {
-        let reply = match phrase::parse(text, now_ms, &TimeZone::system())? {
-            // Without anything ringing these are just words.
-            Request::Done | Request::Snooze(_) if !self.is_ringing() => return None,
-            Request::Done => {
-                self.answer(memory, None, now_ms);
-                "Good. Ticked off.".to_string()
-            }
-            Request::Snooze(minutes) => {
-                self.answer(memory, Some(minutes), now_ms);
-                let plural = if minutes == 1 { "" } else { "s" };
-                format!("Okay, I\u{2019}ll say it again in {minutes} minute{plural}.")
-            }
-            Request::Remind {
-                text,
-                due_ms,
-                repeat,
-                alarm,
-            } => {
-                let when = match repeat {
-                    Repeat::Once => when_text(due_ms, now_ms, &TimeZone::system()),
-                    Repeat::Daily => {
-                        format!("every day at {}", clock_text(due_ms, &TimeZone::system()))
-                    }
-                    Repeat::Weekdays => format!(
-                        "every weekday at {}",
-                        clock_text(due_ms, &TimeZone::system())
-                    ),
-                    Repeat::Weekly => {
-                        format!(
-                            "every week, starting {}",
-                            when_text(due_ms, now_ms, &TimeZone::system())
-                        )
-                    }
-                };
-                let kind = if alarm { Kind::Alarm } else { Kind::Reminder };
-                match self.planner.add(kind, &text, due_ms, repeat) {
-                    Ok(id) => {
-                        self.last_added = Some(id);
-                        if alarm {
-                            format!(
-                                "I\u{2019}ll wake you {when}. Leave the PC on and awake for me, okay?"
-                            )
-                        } else {
-                            format!("Okay: \u{201c}{text}\u{201d}, {when}.")
-                        }
-                    }
-                    Err(why) => format!("I couldn\u{2019}t: {why}."),
-                }
-            }
-            Request::Timer { text, due_ms } => {
-                match self.planner.add(Kind::Timer, &text, due_ms, Repeat::Once) {
-                    Ok(id) => {
-                        self.last_added = Some(id);
-                        format!(
-                            "Timer set. It ends at {}.",
-                            clock_text(due_ms, &TimeZone::system())
-                        )
-                    }
-                    Err(why) => format!("I couldn\u{2019}t: {why}."),
-                }
-            }
-            Request::Todo(item) => match self.planner.add_todo(&item) {
-                Ok(id) => {
-                    self.last_added = Some(id);
-                    format!("Added \u{201c}{item}\u{201d} to your list.")
-                }
-                Err(why) => format!("I couldn\u{2019}t: {why}."),
-            },
-            Request::Undo => match self.last_added.take() {
-                Some(id) if self.planner.remove(id) => "Okay, I took it off.".to_string(),
-                _ => return None,
-            },
-            Request::Show => self.summary(now_ms),
-            Request::TimeLeft => self.time_left(now_ms),
-            Request::Unclear(question) => question.to_string(),
-        };
+        let reply = self
+            .talk
+            .hear(&mut self.planner, text, now_ms, &TimeZone::system())?;
         self.save(memory);
         Some(reply)
-    }
-
-    /// How long each running timer has to go, soonest first.
-    fn time_left(&self, now_ms: u64) -> String {
-        let left: Vec<String> = self
-            .planner
-            .reminders
-            .iter()
-            .filter(|r| r.kind == Kind::Timer && !r.is_ringing())
-            .take(3)
-            .map(|r| {
-                let time = duration_text(r.at_ms().saturating_sub(now_ms));
-                // A timer without a name is stored as "Timer".
-                if r.text == "Timer" {
-                    format!("{time} left")
-                } else {
-                    format!("{time} left on {}", r.text)
-                }
-            })
-            .collect();
-        if left.is_empty() {
-            "There\u{2019}s no timer running.".into()
-        } else {
-            format!("{}.", left.join(", "))
-        }
-    }
-
-    /// A short answer to "what's on my list?"; the panel has everything.
-    fn summary(&self, now_ms: u64) -> String {
-        let mut parts: Vec<String> = self
-            .planner
-            .reminders
-            .iter()
-            .take(3)
-            .map(|r| {
-                format!(
-                    "{} {}",
-                    r.text,
-                    when_text(r.at_ms(), now_ms, &TimeZone::system())
-                )
-            })
-            .collect();
-        let todos: Vec<&str> = self
-            .planner
-            .todos
-            .iter()
-            .filter(|t| !t.done)
-            .map(|t| t.text.as_str())
-            .collect();
-        if !todos.is_empty() {
-            parts.push(format!("to do: {}", todos.join(", ")));
-        }
-        if parts.is_empty() {
-            return "Nothing on your list.".into();
-        }
-        let mut line = parts.join("; ");
-        if line.chars().count() > 180 {
-            line =
-                line.chars().take(180).collect::<String>() + "\u{2026} (the rest is under Plans)";
-        }
-        format!("You have: {line}.")
     }
 
     pub fn edit(&mut self, memory: &Memory, op: PlanOp, now_ms: u64) -> PlansView {

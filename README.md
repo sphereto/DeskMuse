@@ -10,6 +10,7 @@ Koharu lives on your Windows desktop. She talks and listens, keeps your reminder
 |---|---|
 | “what time is it?”, “what is 18 × 24?” | Tell you the time or do the sum |
 | “remind me to stretch in 20 minutes” | Remind you |
+| “don't let me forget to call mum after dinner” | Work out the time, and say it back |
 | “wake me up at 7” | Knock on your screen until you're up (leave the PC on and awake) |
 | “timer 5 minutes tea”, “how long is left?” | Run a timer and say what's left |
 | “what's on my list?” | Read your list and reminders |

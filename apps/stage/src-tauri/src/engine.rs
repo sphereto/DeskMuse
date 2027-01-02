@@ -1539,6 +1539,7 @@ fn run(
             // A loosely worded request, or the answer to "when?", goes to the AI to be put into plain words.
             let chat_as_is = loose.pass.take().is_some_and(|passed| passed == text);
             if !chat_as_is
+                && !services.plans.is_waiting(unix_ms())
                 && let Some(state) = ai.as_mut()
                 && let Some(request) = loose.full_request(&text, unix_ms())
                 && let Begin::Ask(job) = state.ai.begin_task(INSTRUCTIONS, &request, now, unix_ms())

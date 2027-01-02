@@ -34,9 +34,21 @@ pub fn needs_help(text: &str, now_ms: u64, zone: &TimeZone) -> bool {
         "my list",
         "shopping list",
     ];
+    const HINTS: [&str; 12] = [
+        "at", "on", "in", "by", "before", "after", "when", "once", "every", "next", "until",
+        "around",
+    ];
     let lower = text.to_lowercase();
     SIGNS.iter().any(|sign| lower.contains(sign))
-        && matches!(parse(text, now_ms, zone), None | Some(Request::Unclear(_)))
+        && match parse(text, now_ms, zone) {
+            None => true,
+            // Only when something in it may be a time she did not understand. Otherwise she just asks.
+            Some(Request::AskWhen { text, .. }) => text
+                .to_lowercase()
+                .split_whitespace()
+                .any(|word| HINTS.contains(&word) || word.contains(|c: char| c.is_ascii_digit())),
+            Some(_) => false,
+        }
 }
 
 #[derive(Debug, PartialEq)]
@@ -68,8 +80,11 @@ mod tests {
     #[test]
     fn only_unsettled_requests_go_to_the_ai() {
         let help = |text| needs_help(text, 0, &TimeZone::UTC);
-        assert!(help("nudge me about the laundry later"));
-        assert!(help("don't let me forget the bins"));
+        assert!(help("nudge me about the laundry after the match"));
+        assert!(help("could you put a reminder in for the bins"));
+        // She asks "when?" herself, so nothing is sent.
+        assert!(!help("nudge me about the laundry later"));
+        assert!(!help("don't let me forget the bins"));
         assert!(!help("remind me in 10 minutes to stretch"));
         assert!(!help("that song reminds me of summer"));
         assert!(!help("how are you"));

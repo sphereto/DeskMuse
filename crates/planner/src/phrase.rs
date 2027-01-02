@@ -1,11 +1,15 @@
-//! Plain requests, understood without any AI: "remind me at 5 to call mom", "set a timer for 10 minutes",
-//! "add milk to my list". The rules are deliberately narrow: anything they do not clearly match is ordinary talk.
+//! Plain requests, understood without any AI: "remind me at 5 to call mom", "don't let me forget the bins after dinner",
+//! "set a timer for 10 minutes", "add milk to my list". The rules are deliberately narrow: anything they do not clearly
+//! match is ordinary talk. What a time means is worked out in `times`.
 
-use crate::when::{Repeat, days_after, instant, is_weekend, local};
-use jiff::civil::{Date, Time as ClockTime, Weekday};
+use crate::times::{
+    Found, Guess, Habit, Habits, Here, Said, Words, clock, count, duration, find, number, said_at,
+    several, unit_ms,
+};
+use crate::when::Repeat;
 use jiff::tz::TimeZone;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     Remind {
         text: String,
@@ -13,423 +17,489 @@ pub enum Request {
         repeat: Repeat,
         /// "Wake me up", "set an alarm".
         alarm: bool,
+        /// What the time was worked out from, if it was not said outright.
+        guess: Option<Guess>,
     },
     Timer {
         text: String,
         due_ms: u64,
     },
     Todo(String),
-    /// Asked for a reminder or a timer, but the time or the subject could not be made out.
+    /// Asked for a reminder or an alarm without a time she could make out.
+    AskWhen {
+        text: String,
+        alarm: bool,
+    },
+    /// Asked for a reminder at this time, without saying what about.
+    AskWhat(Found),
+    /// Something else is missing: what to ask or say.
     Unclear(&'static str),
     Show,
     /// How long the running timers have to go.
     TimeLeft,
     Undo,
+    /// "Make it 6": the last thing planned, at another time.
+    Move(Said),
+    /// "Push it back 10 minutes".
+    Later(u64),
+    /// "Cancel the reminder about the dentist".
+    Cancel(Wanted),
+    /// "I usually have dinner at 8", in minutes after midnight.
+    Tell(Habit, u32),
     /// Only meaningful while something is ringing.
     Done,
     Snooze(u32),
+    /// "Remind me again after dinner".
+    Again(Option<Found>),
 }
 
-const ASK_WHEN: &str =
-    "When should I remind you? Try \u{201c}in 10 minutes\u{201d} or \u{201c}at 5pm\u{201d}.";
-const ASK_WHAT: &str = "What should I remind you about?";
-const DEFAULT_SNOOZE: u32 = 10;
-
-/// The message as words: `raw` as typed, `low` lower-cased and without punctuation at the ends.
-struct Words<'a> {
-    raw: Vec<&'a str>,
-    low: Vec<String>,
+/// Which planned thing is meant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wanted {
+    /// Empty for "cancel my timer".
+    pub about: String,
+    pub kind: Option<crate::Kind>,
 }
 
-impl<'a> Words<'a> {
-    fn new(text: &'a str) -> Self {
-        let raw: Vec<&str> = text.split_whitespace().collect();
-        let low = raw
-            .iter()
-            .map(|w| {
-                w.to_lowercase()
-                    .replace(['\u{2019}', '\''], "")
-                    .trim_matches(|c: char| !c.is_alphanumeric())
-                    .to_string()
-            })
-            .collect();
-        Self { raw, low }
-    }
+pub const ASK_WHEN: &str = "When should I remind you? Try \u{201c}in 10 minutes\u{201d}, \u{201c}at 5pm\u{201d} or \u{201c}after dinner\u{201d}.";
+pub const ASK_WHEN_ALARM: &str = "When should I wake you? Try \u{201c}at 7\u{201d}.";
+pub const ASK_WHAT: &str = "What should I remind you about?";
+const TOO_OFTEN: &str =
+    "I can\u{2019}t repeat something within a day yet. I can do every day at a set time.";
+const TOO_MANY: &str = "One time for each reminder, please. Tell me the first, then the next one.";
+const ONLY_THESE: &str = "So far I can repeat something every day, every weekday or every week.";
+pub(crate) const DEFAULT_SNOOZE: u32 = 10;
 
-    fn at(&self, i: usize) -> &str {
-        self.low.get(i).map_or("", String::as_str)
-    }
+/// Words that say nothing about what the reminder is for, at its start and its end.
+const LEADING: [&str; 22] = [
+    "to",
+    "that",
+    "about",
+    "for",
+    "please",
+    "later",
+    "again",
+    "and",
+    "then",
+    "i have to",
+    "i need to",
+    "i should",
+    "i must",
+    "ive got to",
+    "i gotta",
+    "i have a",
+    "i have an",
+    "ive got a",
+    "ive got an",
+    "i dont forget to",
+    "not to forget to",
+    "of",
+];
+const TRAILING: [&str; 10] = [
+    "please",
+    "later today",
+    "later",
+    "sometime",
+    "some time",
+    "at some point",
+    "soon",
+    "koharu",
+    "ok",
+    "okay",
+];
 
-    fn starts(&self, i: usize, words: &str) -> Option<usize> {
-        let mut end = i;
-        for word in words.split(' ') {
-            if self.at(end) != word {
-                return None;
-            }
-            end += 1;
-        }
-        Some(end)
-    }
-
-    /// The first of the alternatives found at `i`.
-    fn any(&self, i: usize, alternatives: &[&str]) -> Option<usize> {
-        alternatives.iter().find_map(|a| self.starts(i, a))
-    }
-}
-
-/// "twenty" to "ninety".
-fn tens(word: &str) -> Option<u32> {
-    const TENS: [&str; 8] = [
-        "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-    ];
-    let index = TENS.iter().position(|t| *t == word)?;
-    Some((index as u32 + 2) * 10)
-}
-
-/// A number as one or two words ("twenty five", "twenty-five") followed by where it ends.
-fn count(w: &Words, i: usize) -> Option<(u32, usize)> {
-    let word = w.at(i);
-    let (first, second) = word.split_once('-').unwrap_or((word, w.at(i + 1)));
-    if let (Some(t), Some(units @ 1..=9)) = (tens(first), number(second))
-        && second != "a"
-        && second != "an"
-    {
-        return Some((t + units, if word.contains('-') { i + 1 } else { i + 2 }));
-    }
-    number(word).map(|n| (n, i + 1))
-}
-
-fn number(word: &str) -> Option<u32> {
-    const NAMES: [&str; 12] = [
-        "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
-        "twelve",
-    ];
-    if let Ok(n) = word.parse::<u32>() {
-        return Some(n);
-    }
-    match word {
-        "a" | "an" => Some(1),
-        "thirteen" => Some(13),
-        "fourteen" => Some(14),
-        "fifteen" => Some(15),
-        "sixteen" => Some(16),
-        "seventeen" => Some(17),
-        "eighteen" => Some(18),
-        "nineteen" => Some(19),
-        _ => tens(word).or_else(|| NAMES.iter().position(|n| *n == word).map(|i| i as u32 + 1)),
-    }
-}
-
-fn unit_ms(word: &str) -> Option<u64> {
-    match word {
-        "second" | "seconds" | "sec" | "secs" => Some(1_000),
-        "minute" | "minutes" | "min" | "mins" => Some(60_000),
-        "hour" | "hours" | "hr" | "hrs" => Some(3_600_000),
-        "day" | "days" => Some(86_400_000),
-        _ => None,
-    }
-}
-
-/// "10 minutes", "an hour", "half an hour", "10min", "1 hour and 30 minutes". Returns the length and where it ends.
-fn duration(w: &Words, i: usize) -> Option<(u64, usize)> {
-    let mut total = 0u64;
-    let mut end = i;
-    loop {
-        let (part, next) = if let Some(next) = w.any(end, &["half an hour", "half hour"]) {
-            (1_800_000, next)
-        } else if let Some((n, to)) = count(w, end)
-            && let Some(unit) = unit_ms(w.at(to))
-        {
-            (u64::from(n).checked_mul(unit)?, to + 1)
-        } else {
-            let word = w.at(end);
-            let split = word.find(|c: char| !c.is_ascii_digit()).filter(|&s| s > 0);
-            let Some((n, unit)) = split.and_then(|s| {
-                Some((
-                    word[..s].parse::<u64>().ok()?,
-                    unit_ms(word[s..].trim_start_matches('-'))?,
-                ))
-            }) else {
-                break;
-            };
-            (n.checked_mul(unit)?, end + 1)
-        };
-        total = total.checked_add(part)?;
-        end = next;
-        if w.at(end) == "and" && duration(w, end + 1).is_some() {
-            end += 1;
-        }
-    }
-    // Ten years is nonsense, not a reminder.
-    (total > 0 && total <= 3_650 * 86_400_000).then_some((total, end))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Half {
-    Am,
-    Pm,
-}
-
-/// A clock time: "5", "5pm", "5:30", "17:00", "5 pm", "noon". `hour` is 0-23 once `half` is applied.
-struct Clock {
-    hour: u32,
-    minute: u32,
-    /// The hour could be morning or evening.
-    either: bool,
-}
-
-fn clock(w: &Words, i: usize) -> Option<(Clock, usize)> {
-    let fixed = |hour| Clock {
-        hour,
-        minute: 0,
-        either: false,
-    };
-    match w.at(i) {
-        "noon" | "midday" => return Some((fixed(12), i + 1)),
-        "midnight" => return Some((fixed(0), i + 1)),
-        _ => {}
-    }
-    let mut word = w.at(i).replace('.', ":").replace("::", ":");
-    let mut end = i + 1;
-    let mut half = None;
-    for (suffix, value) in [
-        ("a:m", Half::Am),
-        ("p:m", Half::Pm),
-        ("am", Half::Am),
-        ("pm", Half::Pm),
-    ] {
-        if let Some(rest) = word.strip_suffix(suffix) {
-            word = rest.trim_end_matches(':').to_string();
-            half = Some(value);
-            break;
-        }
-    }
-    if half.is_none() {
-        half = match w.at(end).replace('.', "").as_str() {
-            "am" => Some(Half::Am),
-            "pm" => Some(Half::Pm),
-            _ => None,
-        };
-        end += usize::from(half.is_some());
-    }
-    let (h, m) = match word.split_once(':') {
-        Some((h, m)) if m.len() == 2 => (h.parse().ok()?, m.parse().ok()?),
-        Some(_) => return None,
-        None => (number(&word).filter(|_| word != "a" && word != "an")?, 0),
-    };
-    if h > 23 || m > 59 || (half.is_some() && !(1..=12).contains(&h)) {
-        return None;
-    }
-    let either = half.is_none() && (1..=12).contains(&h) && !word.starts_with('0');
-    let hour = match half {
-        Some(Half::Am) => h % 12,
-        Some(Half::Pm) => h % 12 + 12,
-        None => h,
-    };
-    end += usize::from(w.at(end) == "oclock");
-    Some((
-        Clock {
-            hour,
-            minute: m,
-            either,
-        },
-        end,
-    ))
-}
-
-fn weekday(word: &str) -> Option<Weekday> {
-    match word {
-        "monday" => Some(Weekday::Monday),
-        "tuesday" => Some(Weekday::Tuesday),
-        "wednesday" => Some(Weekday::Wednesday),
-        "thursday" => Some(Weekday::Thursday),
-        "friday" => Some(Weekday::Friday),
-        "saturday" => Some(Weekday::Saturday),
-        "sunday" => Some(Weekday::Sunday),
-        _ => None,
-    }
-}
-
-/// Where the time was said, and what it means.
-struct Time {
-    from: usize,
-    to: usize,
-    due_ms: u64,
-    repeat: Repeat,
-}
-
-#[derive(Default)]
-struct Day {
-    offset: Option<u64>,
-    weekday: Option<Weekday>,
-    repeat: Option<Repeat>,
-    /// "tonight", "this evening": an unmarked hour means evening.
-    evening: bool,
-    morning: bool,
-}
-
-/// What a day word says about the day.
-type Meaning = fn(&mut Day);
-
-/// "tomorrow", "on friday", "every day", "tonight"... at `i`.
-fn day_words(w: &Words, i: usize, day: &mut Day) -> Option<usize> {
-    let simple: [(&str, Meaning); 12] = [
-        ("every weekday", |d| d.repeat = Some(Repeat::Weekdays)),
-        ("on weekdays", |d| d.repeat = Some(Repeat::Weekdays)),
-        ("every day", |d| d.repeat = Some(Repeat::Daily)),
-        ("everyday", |d| d.repeat = Some(Repeat::Daily)),
-        ("daily", |d| d.repeat = Some(Repeat::Daily)),
-        ("every morning", |d| {
-            (d.repeat, d.morning) = (Some(Repeat::Daily), true)
-        }),
-        ("every night", |d| {
-            (d.repeat, d.evening) = (Some(Repeat::Daily), true)
-        }),
-        ("tomorrow morning", |d| {
-            (d.offset, d.morning) = (Some(1), true)
-        }),
-        ("tomorrow", |d| d.offset = Some(1)),
-        ("today", |d| d.offset = Some(0)),
-        ("tonight", |d| (d.offset, d.evening) = (Some(0), true)),
-        ("this evening", |d| (d.offset, d.evening) = (Some(0), true)),
-    ];
-    for (words, apply) in simple {
-        if let Some(end) = w.starts(i, words) {
-            apply(day);
-            return Some(end);
-        }
-    }
-    let after = w.any(i, &["every", "on", "next"]).unwrap_or(i);
-    let found = weekday(w.at(after).trim_end_matches('s'))?;
-    day.weekday = Some(found);
-    if w.at(i) == "every" || w.at(after).ends_with('s') {
-        day.repeat = Some(Repeat::Weekly);
-    }
-    Some(after + 1)
-}
-
-/// The next time the clock shows this, on a suitable day.
-fn resolve(time: &Clock, day: &Day, wake: bool, now_ms: u64, zone: &TimeZone) -> Option<u64> {
-    let now = local(now_ms, zone)?;
-    let today: Date = now.date();
-    let mut hours = vec![time.hour];
-    if time.either {
-        let (am, pm) = (time.hour % 12, time.hour % 12 + 12);
-        hours = if day.evening {
-            vec![pm]
-        } else if day.morning || wake {
-            vec![am]
-        } else if day.offset.unwrap_or(0) > 0 || day.weekday.is_some() || day.repeat.is_some() {
-            // On another day there is no "sooner": take the hour people usually mean.
-            vec![if (7..12).contains(&am) { am } else { pm }]
-        } else {
-            vec![am, pm]
-        };
-    }
-    for ahead in 0..15u64 {
-        let date = days_after(today, ahead)?;
-        let fits = day
-            .offset
-            .is_none_or(|o| ahead >= o && (o == 0 || ahead == o))
-            && day.weekday.is_none_or(|wd| date.weekday() == wd)
-            && !(day.repeat == Some(Repeat::Weekdays) && is_weekend(date));
-        if !fits {
-            continue;
-        }
-        // Rolling over to another day: "at 2", said at 3 pm, means 2 pm tomorrow, not the middle of the night.
-        let usual = |h: u32| !time.either || ahead == 0 || hours.len() == 1 || (7..19).contains(&h);
-        let soonest = hours
-            .iter()
-            .filter(|&&h| usual(h))
-            .filter_map(|&h| {
-                let at =
-                    ClockTime::new(i8::try_from(h).ok()?, i8::try_from(time.minute).ok()?, 0, 0)
-                        .ok()?;
-                instant(date.to_datetime(at), zone)
-            })
-            .filter(|&at| at > now_ms)
-            .min();
-        if soonest.is_some() {
-            return soonest;
-        }
-    }
-    None
-}
-
-/// Finds "in 10 minutes" or "tomorrow at 9" anywhere from word `start` on.
-fn find_time(w: &Words, start: usize, wake: bool, now_ms: u64, zone: &TimeZone) -> Option<Time> {
-    for i in start..w.low.len() {
-        if w.at(i) == "in"
-            && let Some((ms, to)) = duration(w, i + 1)
-        {
-            return Some(Time {
-                from: i,
-                to,
-                due_ms: now_ms + ms,
-                repeat: Repeat::Once,
-            });
-        }
-        let mut day = Day::default();
-        let mut end = day_words(w, i, &mut day).unwrap_or(i);
-        let at = w.any(end, &["at", "by"]);
-        // Without a day word there must be an "at", so "call 5 people" stays text.
-        let Some((time, mut to)) = at.and_then(|a| clock(w, a)) else {
-            continue;
-        };
-        end = to;
-        while let Some(next) = day_words(w, end, &mut day) {
-            end = next;
-        }
-        to = end;
-        let due_ms = resolve(&time, &day, wake, now_ms, zone)?;
-        return Some(Time {
-            from: i,
-            to,
-            due_ms,
-            repeat: day.repeat.unwrap_or(Repeat::Once),
-        });
-    }
-    None
-}
-
-/// The words outside `skip`, from `start`, as the subject of the reminder.
-fn subject(w: &Words, start: usize, skip: (usize, usize)) -> String {
-    let mut words: Vec<&str> = (start..w.raw.len())
-        .filter(|&i| i < skip.0 || i >= skip.1)
+/// The words from `start` to `stop` outside `skip`, as the subject of the reminder.
+fn subject(w: &Words, start: usize, stop: usize, skip: &[(usize, usize)]) -> String {
+    let kept: Vec<&str> = (start..stop.min(w.raw.len()))
+        .filter(|&i| !skip.iter().any(|s| (s.0..s.1).contains(&i)))
         .map(|i| w.raw[i])
         .collect();
-    while words
-        .first()
-        .is_some_and(|f| ["to", "that", "about", "for"].contains(&f.to_lowercase().as_str()))
-    {
-        words.remove(0);
+    let text = kept.join(" ");
+    let words = Words::new(&text);
+    let (mut from, mut to) = (0, words.raw.len());
+    while let Some(next) = words.any(from, &LEADING).filter(|&next| next <= to) {
+        from = next;
     }
-    words
+    while let Some(next) = TRAILING.iter().find_map(|tail| {
+        let at = to.checked_sub(tail.split(' ').count())?;
+        (at >= from && words.starts(at, tail) == Some(to)).then_some(at)
+    }) {
+        to = next;
+    }
+    words.raw[from..to]
         .join(" ")
-        .trim_end_matches(['.', '!', ',', '?'])
-        .trim()
+        .trim_start_matches([',', '-', ':', ' '])
+        .trim_end_matches(['.', '!', ',', '?', ' '])
         .to_string()
 }
 
-/// What the message asks for, or `None` if it is ordinary talk.
-pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
-    let w = Words::new(text);
-    // Politeness in front changes nothing.
-    let mut i = 0;
+const POLITE: [&str; 20] = [
+    "please",
+    "hey",
+    "hi",
+    "ok",
+    "okay",
+    "koharu",
+    "oh",
+    "um",
+    "uh",
+    "so",
+    "and",
+    "also",
+    "can you",
+    "could you",
+    "will you",
+    "would you",
+    "i need you to",
+    "i want you to",
+    "id like you to",
+    "just",
+];
+const REMIND: [&str; 24] = [
+    "dont forget to remind me",
+    "remind me",
+    "set a reminder",
+    "set me a reminder",
+    "set reminder",
+    "add a reminder",
+    "create a reminder",
+    "make a reminder",
+    "give me a reminder",
+    "i need a reminder",
+    "i want a reminder",
+    "dont let me forget",
+    "make sure i dont forget",
+    "make sure i remember",
+    "help me remember",
+    "nudge me",
+    "ping me",
+    "poke me",
+    "alert me",
+    "i have to remember to",
+    "i need to remember to",
+    "i must remember to",
+    "i must not forget to",
+    "i cant forget to",
+];
+const WAKE: [&str; 5] = [
+    "wake me up",
+    "wake me",
+    "set an alarm",
+    "set alarm",
+    "set my alarm",
+];
+
+fn skip_polite(w: &Words, mut i: usize) -> usize {
+    while let Some(next) = w.any(i, &POLITE) {
+        i = next;
+    }
+    i
+}
+
+/// A time and nothing else, with the small words people put around it: "maybe at 5?", "um, after dinner please".
+fn only_time(w: &Words, start: usize, alone: bool) -> Option<Said> {
+    let mut i = start;
     while let Some(next) = w.any(
         i,
         &[
-            "please",
-            "hey",
+            "um",
+            "uh",
+            "oh",
+            "maybe",
+            "say",
+            "lets say",
+            "how about",
+            "probably",
+            "i think",
             "ok",
             "okay",
-            "can you",
-            "could you",
-            "will you",
+            "please",
+            "remind me",
+            "its",
         ],
     ) {
         i = next;
     }
+    let (said, mut end) = said_at(w, i, alone)?;
+    while let Some(next) = w.any(
+        end,
+        &[
+            "or so", "please", "maybe", "then", "is fine", "is good", "works", "thanks", "koharu",
+            "instead",
+        ],
+    ) {
+        end = next;
+    }
+    (end == w.low.len()).then_some(said)
+}
+
+/// The answer to "When should I remind you?".
+pub fn when_answer(
+    text: &str,
+    alarm: bool,
+    now_ms: u64,
+    zone: &TimeZone,
+    habits: &Habits,
+) -> Option<Found> {
+    let here = Here {
+        now_ms,
+        zone,
+        habits,
+    };
+    only_time(&Words::new(text), 0, true)?.resolve(alarm, &here)
+}
+
+/// The answer to "What should I remind you about?".
+pub fn what_answer(text: &str) -> String {
+    let w = Words::new(text);
+    let start = skip_polite(&w, 0);
+    subject(&w, start, w.raw.len(), &[])
+}
+
+/// Whether the time in this message was worked out from that habit.
+pub(crate) fn uses_habit(text: &str, habit: Habit) -> bool {
+    let w = Words::new(text);
+    find(&w, 0, w.low.len()).is_some_and(|(said, _)| said.habit() == Some(habit))
+}
+
+/// "No", "never mind": the question is dropped.
+pub fn never_mind(text: &str) -> bool {
+    let w = Words::new(text);
+    let i = skip_polite(&w, 0);
+    [
+        "no",
+        "nothing",
+        "never mind",
+        "nevermind",
+        "forget it",
+        "forget about it",
+        "cancel",
+        "cancel that",
+        "no thanks",
+        "nah",
+        "dont",
+    ]
+    .iter()
+    .any(|p| w.starts(i, p) == Some(w.low.len()))
+}
+
+/// "I usually have dinner at 8", "my bedtime is normally 11".
+fn habit(w: &Words, i: usize) -> Option<(Habit, u32)> {
+    const USUALLY: [&str; 6] = [
+        "usually",
+        "normally",
+        "always",
+        "typically",
+        "mostly",
+        "generally",
+    ];
+    const NAMES: [(Habit, &[&str]); 8] = [
+        (
+            Habit::Breakfast,
+            &["have breakfast", "eat breakfast", "breakfast"],
+        ),
+        (
+            Habit::Lunch,
+            &["have lunch", "eat lunch", "lunch break", "lunch"],
+        ),
+        (
+            Habit::Dinner,
+            &[
+                "have dinner",
+                "eat dinner",
+                "have supper",
+                "eat supper",
+                "dinner",
+                "supper",
+            ],
+        ),
+        (
+            Habit::WorkStart,
+            &["start work", "start working", "go to work", "work starts"],
+        ),
+        (
+            Habit::WorkEnd,
+            &[
+                "finish work",
+                "finish working",
+                "get off work",
+                "stop working",
+                "work ends",
+                "work finishes",
+            ],
+        ),
+        (
+            Habit::SchoolEnd,
+            &[
+                "finish school",
+                "school ends",
+                "school finishes",
+                "get out of school",
+            ],
+        ),
+        (
+            Habit::Bed,
+            &["go to bed", "go to sleep", "sleep", "bedtime"],
+        ),
+        (Habit::Wake, &["wake up", "get up"]),
+    ];
+    // Without "usually" this may be about one evening only.
+    let low: Vec<&str> = (i..w.low.len()).map(|n| w.at(n)).collect();
+    low.iter().find(|word| USUALLY.contains(word))?;
+    let rest = low
+        .iter()
+        .filter(|word| !USUALLY.contains(word))
+        .copied()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let w = Words::new(&rest);
+    let start = w.any(0, &["i", "my", "we", "our"]).unwrap_or(0);
+    let (habit, next) = NAMES
+        .iter()
+        .find_map(|(habit, names)| Some((*habit, w.any(start, names)?)))?;
+    let next = w.any(next, &["is"]).unwrap_or(next);
+    let (time, end) = clock(
+        &w,
+        w.any(next, &["at around", "at about", "at", "around", "about"])
+            .unwrap_or(next),
+    )?;
+    if end != w.low.len() {
+        return None;
+    }
+    let evening = matches!(
+        habit,
+        Habit::Dinner | Habit::WorkEnd | Habit::SchoolEnd | Habit::Bed | Habit::Lunch
+    );
+    let hour = match time.hour % 12 {
+        h if !time.either => h + time.hour / 12 * 12,
+        // Lunch at 11, bed at 12 or 1.
+        h if habit == Habit::Lunch && h >= 10 => h,
+        h if habit == Habit::Bed && h < 5 => h,
+        h if evening => h + 12,
+        h => h,
+    };
+    Some((habit, hour * 60 + time.minute))
+}
+
+/// "Cancel the reminder about the dentist", "delete my alarm", "stop reminding me to stretch".
+fn cancel(w: &Words, i: usize) -> Option<Wanted> {
+    use crate::Kind;
+    let stop = w
+        .any(w.low.len().saturating_sub(1), &["please"])
+        .map_or(w.low.len(), |end| end - 1);
+    if let Some(next) = w.any(i, &["stop reminding me", "dont remind me"]) {
+        w.any(next, &["to", "about"])?;
+        let about = subject(w, next, stop, &[]);
+        return (!about.is_empty()).then_some(Wanted {
+            about,
+            kind: Some(Kind::Reminder),
+        });
+    }
+    let next = w.any(
+        i,
+        &[
+            "cancel",
+            "delete",
+            "remove",
+            "turn off",
+            "stop",
+            "get rid of",
+            "forget",
+        ],
+    )?;
+    let next = w.any(next, &["about"]).unwrap_or(next);
+    let named = w.any(next, &["my", "the", "that"]).unwrap_or(next);
+    let at = (named..stop).find(|&n| matches!(w.at(n), "reminder" | "timer" | "alarm"))?;
+    let kind = match w.at(at) {
+        "timer" => Kind::Timer,
+        "alarm" => Kind::Alarm,
+        _ => Kind::Reminder,
+    };
+    let (before, after) = (subject(w, named, at, &[]), subject(w, at + 1, stop, &[]));
+    // "The dentist reminder" or "the reminder about the dentist", not a whole sentence around it.
+    let joined = at + 1 == stop
+        || w.any(at + 1, &["to", "about", "for", "at", "that"])
+            .is_some();
+    if (!before.is_empty() && !after.is_empty()) || !joined || at - named > 5 {
+        return None;
+    }
+    Some(Wanted {
+        about: if before.is_empty() { after } else { before },
+        kind: Some(kind),
+    })
+}
+
+/// "Make it 6", "no, at half past", "push it back ten minutes".
+fn change(w: &Words, i: usize) -> Option<Request> {
+    if let Some(next) = w.any(
+        i,
+        &[
+            "push it back",
+            "push that back",
+            "delay it",
+            "delay that",
+            "move it back",
+        ],
+    ) {
+        let (ms, end) = duration(w, w.any(next, &["by", "for"]).unwrap_or(next))?;
+        return (end == w.low.len()).then_some(Request::Later(ms));
+    }
+    let asked = w.any(
+        i,
+        &[
+            "actually make it",
+            "no make it",
+            "make it",
+            "make that",
+            "change it to",
+            "change that to",
+            "move it to",
+            "move that to",
+            "change it",
+            "move it",
+        ],
+    );
+    if let Some(next) = asked {
+        if let Some((ms, end)) = duration(w, next)
+            && w.starts(end, "later") == Some(w.low.len())
+        {
+            return Some(Request::Later(ms));
+        }
+        return only_time(w, next, true).map(Request::Move);
+    }
+    // A correction has to say "at": "no, 5" could be about anything.
+    let next = w.any(
+        i,
+        &[
+            "no wait",
+            "wait no",
+            "no i meant",
+            "no i mean",
+            "i meant",
+            "i mean",
+            "no",
+            "actually",
+            "sorry",
+        ],
+    )?;
+    only_time(w, next, false).map(Request::Move)
+}
+
+/// What the message asks for, or `None` if it is ordinary talk.
+pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
+    parse_for(text, now_ms, zone, &Habits::default())
+}
+
+/// The same, for someone whose habits she knows.
+pub fn parse_for(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> Option<Request> {
+    let here = Here {
+        now_ms,
+        zone,
+        habits,
+    };
+    let w = Words::new(text);
+    // Politeness in front changes nothing.
+    let i = skip_polite(&w, 0);
     let whole = |phrases: &[&str]| phrases.iter().any(|p| w.starts(i, p) == Some(w.low.len()));
 
     if whole(&[
@@ -448,7 +518,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         return Some(Request::Done);
     }
     // "Five more minutes", as said from under a blanket.
-    let start = w.any(i, &["give me", "just"]).unwrap_or(i);
+    let start = w.any(i, &["give me"]).unwrap_or(i);
     if let Some((n, next)) = count(&w, start)
         && w.at(next) == "more"
         && let Some(unit) = unit_ms(w.at(next + 1))
@@ -506,7 +576,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
     if let Some(next) = w.any(i, &["todo", "to do"])
         && w.raw.get(next - 1).is_some_and(|r| r.ends_with(':'))
     {
-        return Some(Request::Todo(subject(&w, next, (0, 0))));
+        return Some(Request::Todo(subject(&w, next, w.low.len(), &[])));
     }
     if let Some(next) = w.starts(i, "add") {
         for end in next + 1..w.low.len() {
@@ -521,7 +591,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
                 ],
             );
             if tail == Some(w.low.len()) {
-                return Some(Request::Todo(subject(&w, next, (end, w.low.len()))));
+                return Some(Request::Todo(subject(&w, next, end, &[])));
             }
         }
     }
@@ -531,7 +601,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         && let Some((ms, to)) = duration(&w, next)
         && w.at(to) == "timer"
     {
-        let name = subject(&w, to + 1, (0, 0));
+        let name = subject(&w, to + 1, w.low.len(), &[]);
         return Some(Request::Timer {
             text: if name.is_empty() {
                 "Timer".into()
@@ -556,7 +626,7 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
     if let Some(next) = timer {
         return Some(match duration(&w, next) {
             Some((ms, to)) => {
-                let name = subject(&w, to, (0, 0));
+                let name = subject(&w, to, w.low.len(), &[]);
                 Request::Timer {
                     text: if name.is_empty() {
                         "Timer".into()
@@ -572,46 +642,147 @@ pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
         });
     }
 
-    // Alarms.
-    let alarm = w.any(i, &["wake me up", "wake me", "set an alarm", "set alarm"]);
-    // Reminders.
-    let remind = w.any(i, &["remind me", "set a reminder", "add a reminder"]);
-    let start = alarm.or(remind)?;
-    // "for 7" means "at 7" after "set an alarm".
-    let time = find_time(&w, start, alarm.is_some(), now_ms, zone).or_else(|| {
-        alarm?;
-        let (time, to) = clock(&w, w.any(start, &["for", "at"])?)?;
-        Some(Time {
-            from: start,
-            to,
-            due_ms: resolve(&time, &Day::default(), true, now_ms, zone)?,
-            repeat: Repeat::Once,
-        })
-    });
-    let Some(time) = time else {
-        // "Remind me why I do this" is talk, not a request.
-        return (alarm.is_some() || w.any(start, &["to", "about", "in", "at"]).is_some())
-            .then_some(Request::Unclear(ASK_WHEN));
+    if let Some((habit, minutes)) = habit(&w, i) {
+        return Some(Request::Tell(habit, minutes));
+    }
+    if let Some(wanted) = cancel(&w, i) {
+        return Some(Request::Cancel(wanted));
+    }
+    if let Some(request) = change(&w, i) {
+        return Some(request);
+    }
+    remind(&w, i, &here)
+}
+
+/// Reminders and alarms, in any of these orders: "remind me after dinner to call mum", "after dinner, remind me to call
+/// mum", "I have to call mum after dinner, remind me".
+fn remind(w: &Words, i: usize, here: &Here) -> Option<Request> {
+    let all = w.low.len();
+    let opener = |at: usize| {
+        let alarm = w.any(at, &WAKE);
+        alarm
+            .or_else(|| w.any(at, &REMIND))
+            .map(|next| (next, alarm.is_some()))
     };
-    let mut text = subject(&w, start, (time.from, time.to));
-    if text.is_empty() {
-        if alarm.is_none() {
-            return Some(Request::Unclear(ASK_WHAT));
+    let (start, stop, alarm, mut said) = if let Some((start, alarm)) = opener(i) {
+        (start, all, alarm, None)
+    } else if let Some((said, end)) = said_at(w, i, false)
+        && let Some((start, alarm)) = opener(skip_polite(w, end))
+    {
+        (start, all, alarm, Some((said, Vec::new())))
+    } else {
+        // The request comes last.
+        w.any(
+            i,
+            &[
+                "i have to",
+                "i need to",
+                "i should",
+                "i must",
+                "ive got to",
+                "i gotta",
+                "i have",
+                "ive got",
+            ],
+        )?;
+        let end = (i..all).find(|&n| {
+            w.any(n, &["remind me", "dont let me forget"])
+                .is_some_and(|next| skip_polite(w, next) == all)
+        })?;
+        let mut stop = end;
+        while stop > i
+            && [
+                "can", "could", "will", "would", "you", "please", "so", "and",
+            ]
+            .contains(&w.at(stop - 1))
+        {
+            stop -= 1;
         }
-        text = "Alarm".into();
+        // "I have to say, don't remind me."
+        if w.at(end - 1) == "dont" {
+            return None;
+        }
+        (i, stop, false, None)
+    };
+    if !alarm && w.any(start, &["every hour", "hourly"]).is_some()
+        || (w.at(start) == "every" && duration(w, start + 1).is_some())
+    {
+        return Some(Request::Unclear(TOO_OFTEN));
+    }
+    let rare = |n: usize| {
+        let next = w.any(n, &["every other", "every second"]);
+        let counted = || Some(count(w, w.any(n, &["every"])?)?.1);
+        let unit = [
+            "day", "days", "week", "weeks", "month", "months", "year", "years",
+        ];
+        next.or_else(counted)
+            .is_some_and(|at| unit.contains(&w.at(at)))
+            || w.any(n, &["every month", "monthly", "every year", "yearly"])
+                .is_some()
+    };
+    if (start..stop).any(rare) {
+        return Some(Request::Unclear(ONLY_THESE));
+    }
+    if several(w, start, stop) {
+        return Some(Request::Unclear(TOO_MANY));
+    }
+    if said.is_none() && alarm {
+        // "For 7" means "at 7" after "set an alarm".
+        said = w
+            .any(start, &["for"])
+            .and_then(|from| said_at(w, from, true))
+            .map(|(said, to)| (said, vec![(start, to)]));
+    }
+    if said.is_none() {
+        said = find(w, start, stop);
+    }
+    let spans = said.as_ref().map_or(Vec::new(), |(_, spans)| spans.clone());
+    let text = subject(w, start, stop, &spans);
+    let again = !alarm && w.at(start) == "again"
+        || (said.is_none() && w.starts(start, "later") == Some(stop));
+    let found = said.and_then(|(said, _)| said.resolve(alarm, here));
+    if again && text.is_empty() {
+        return Some(Request::Again(found));
+    }
+    let Some(found) = found else {
+        // "Remind me why I do this" is talk, not a request.
+        let asks = alarm
+            || !spans.is_empty()
+            || w.at(start.saturating_sub(1)) == "to"
+            || w.any(
+                start,
+                &[
+                    "to", "about", "in", "at", "that", "on", "later", "tomorrow", "every",
+                ],
+            )
+            .is_some()
+            || (w.at(start - 1) == "forget" && start < stop)
+            || stop < all;
+        if !asks {
+            return None;
+        }
+        return Some(Request::AskWhen { text, alarm });
+    };
+    if text.is_empty() && !alarm {
+        return Some(Request::AskWhat(found));
     }
     Some(Request::Remind {
-        text,
-        due_ms: time.due_ms,
-        repeat: time.repeat,
-        alarm: alarm.is_some(),
+        text: if text.is_empty() {
+            "Alarm".into()
+        } else {
+            text
+        },
+        due_ms: found.due_ms,
+        repeat: found.repeat,
+        alarm,
+        guess: found.guess,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::when::when_text;
+    use crate::when::{instant, when_text};
     use jiff::civil::date;
     use jiff::tz;
 
@@ -698,6 +869,176 @@ mod tests {
         }
     }
 
+    /// Said on Wednesday at 15:00. "~" marks a time she had to guess.
+    #[test]
+    fn in_your_own_words() {
+        for (said, meant) in [
+            (
+                "remind me to call mum after dinner",
+                "call mum | today at 8:00 PM ~",
+            ),
+            (
+                "after dinner, remind me to call mum",
+                "call mum | today at 8:00 PM ~",
+            ),
+            (
+                "Koharu, don't let me forget the bins before bed",
+                "the bins | today at 10:00 PM ~",
+            ),
+            (
+                "remind me when I wake up to take my pills",
+                "take my pills | tomorrow at 7:10 AM ~",
+            ),
+            (
+                "remind me to buy milk after work tomorrow",
+                "buy milk | tomorrow at 5:00 PM ~",
+            ),
+            (
+                "remind me before lunch to email Ana",
+                "email Ana | tomorrow at 11:30 AM ~",
+            ),
+            (
+                "I have to call mum at 5, remind me",
+                "call mum | today at 5:00 PM",
+            ),
+            (
+                "make sure I don't forget to text Sam tonight",
+                "text Sam | today at 8:00 PM ~",
+            ),
+            (
+                "set a reminder for 5pm to text Sam",
+                "text Sam | today at 5:00 PM",
+            ),
+            (
+                "remind me to stretch in a few minutes",
+                "stretch | today at 3:05 PM",
+            ),
+            (
+                "remind me in an hour and a half to check the oven",
+                "check the oven | today at 4:30 PM",
+            ),
+            (
+                "remind me to take the bread out in 10",
+                "take the bread out | today at 3:10 PM",
+            ),
+            ("remind me at quarter to 6 to go", "go | today at 5:45 PM"),
+            (
+                "remind me at quarter to 1 to go",
+                "go | tomorrow at 12:45 PM",
+            ),
+            ("wake me up at half 7", "Alarm | tomorrow at 7:30 AM"),
+            ("set an alarm for 7 tomorrow", "Alarm | tomorrow at 7:00 AM"),
+            (
+                "remind me to pay rent tomorrow",
+                "pay rent | tomorrow at 9:00 AM ~",
+            ),
+            (
+                "remind me to pay rent on the 15th",
+                "pay rent | on 15 January at 9:00 AM ~",
+            ),
+            (
+                "remind me on march 3rd at 10am to pay rent",
+                "pay rent | on 3 March at 10:00 AM",
+            ),
+            (
+                "remind me to celebrate on 29 february",
+                "celebrate | on 29 February at 9:00 AM ~",
+            ),
+            (
+                "remind me next week to book the dentist",
+                "book the dentist | Monday at 9:00 AM ~",
+            ),
+            (
+                "remind me this weekend to clean",
+                "clean | Saturday at 9:00 AM ~",
+            ),
+            (
+                "remind me in 2 days at 5pm to water the plants",
+                "water the plants | Friday at 5:00 PM",
+            ),
+            // A time that belongs to the thing, not to the reminder.
+            (
+                "remind me about the 3 o'clock meeting at 4",
+                "the 3 o'clock meeting | today at 4:00 PM",
+            ),
+            (
+                "remind me to plan friday dinner at 4",
+                "plan friday dinner | today at 4:00 PM",
+            ),
+            (
+                "remind me to cook dinner at 6",
+                "cook dinner | today at 6:00 PM",
+            ),
+            (
+                "remind me to read for 20 minutes at 9pm",
+                "read for 20 minutes | today at 9:00 PM",
+            ),
+        ] {
+            let got = match parse(said, now(), &zone()) {
+                Some(Request::Remind {
+                    text,
+                    due_ms,
+                    guess,
+                    ..
+                }) => {
+                    let mark = if guess.is_some() { " ~" } else { "" };
+                    format!("{text} | {}{mark}", when_text(due_ms, now(), &zone()))
+                }
+                other => format!("{other:?}"),
+            };
+            assert_eq!(got, meant, "{said}");
+        }
+    }
+
+    #[test]
+    fn what_she_cannot_do_is_said_and_not_guessed() {
+        for text in [
+            "remind me every 30 minutes to drink water",
+            "remind me every other day to run",
+            "remind me every month to pay rent",
+            "remind me at 5 and 7 to take pills",
+            "remind me on monday and thursday at 6 to train",
+        ] {
+            let got = parse(text, now(), &zone());
+            assert!(matches!(got, Some(Request::Unclear(_))), "{text}: {got:?}");
+        }
+        for text in [
+            "remind me to buy a gift before christmas",
+            "remind me to prepare for tomorrow",
+            "remind me this morning to lock the door",
+            "wake me up in the morning",
+        ] {
+            let got = parse(text, now(), &zone());
+            assert!(
+                matches!(got, Some(Request::AskWhen { .. })),
+                "{text}: {got:?}"
+            );
+        }
+    }
+
+    /// The times around midnight, where a day is easily lost.
+    #[test]
+    fn late_at_night() {
+        let at = |day, hour, minute, habits: &Habits, text: &str| {
+            let now = instant(date(2026, 12, day).at(hour, minute, 0, 0), &zone()).unwrap();
+            match parse_for(text, now, &zone(), habits) {
+                Some(Request::Remind { due_ms, .. }) => when_text(due_ms, now, &zone()),
+                other => format!("{other:?}"),
+            }
+        };
+        let (usual, mut owl) = (Habits::default(), Habits::default());
+        owl.tell(Habit::Bed, 60);
+        let bed = "remind me before bed to lock the door";
+        assert_eq!(at(23, 22, 10, &usual, bed), "today at 10:20 PM");
+        assert_eq!(at(23, 23, 0, &usual, bed), "tomorrow at 10:00 PM");
+        assert_eq!(at(23, 23, 0, &owl, bed), "tomorrow at 12:30 AM");
+        assert_eq!(at(24, 0, 10, &owl, bed), "today at 12:30 AM");
+        let tonight = "remind me tonight to lock the door";
+        assert_eq!(at(23, 21, 0, &usual, tonight), "today at 10:00 PM");
+        let one = "remind me tonight at 1 to sleep";
+        assert_eq!(at(23, 21, 0, &usual, one), "tomorrow at 1:00 AM");
+    }
+
     #[test]
     fn timers_to_dos_and_answers() {
         let z = zone();
@@ -763,10 +1104,16 @@ mod tests {
         let at = |s: &str| parse(s, now(), &z);
         assert_eq!(
             at("remind me to call mom"),
-            Some(Request::Unclear(ASK_WHEN))
+            Some(Request::AskWhen {
+                text: "call mom".into(),
+                alarm: false
+            })
         );
-        assert_eq!(at("remind me at 5"), Some(Request::Unclear(ASK_WHAT)));
-        assert_eq!(at("remind me at 99 to x"), Some(Request::Unclear(ASK_WHEN)));
+        assert!(matches!(at("remind me at 5"), Some(Request::AskWhat(_))));
+        assert!(matches!(
+            at("remind me at 99 to x"),
+            Some(Request::AskWhen { .. })
+        ));
         for talk in [
             "hello there",
             "I have to do my homework",
@@ -775,6 +1122,11 @@ mod tests {
             "remind me why I like you",
             "what time is it",
             "i will be there at 5",
+            "see you after dinner",
+            "I had dinner at 8",
+            "cancel my netflix subscription",
+            "make it stop",
+            "don't remind me",
             "",
         ] {
             assert_eq!(at(talk), None, "{talk}");

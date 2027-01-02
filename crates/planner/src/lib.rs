@@ -8,6 +8,8 @@ pub mod dropped;
 pub mod loose;
 pub mod phrase;
 pub mod quick;
+pub mod talk;
+pub mod times;
 pub mod weather;
 mod when;
 
@@ -93,6 +95,9 @@ pub struct Planner {
     next_id: u64,
     pub reminders: Vec<Reminder>,
     pub todos: Vec<Todo>,
+    /// When dinner, bedtime and so on are for the user, as far as they said.
+    #[serde(default)]
+    pub habits: times::Habits,
 }
 
 /// Trims, joins lines and cuts to [`MAX_TEXT`] characters.
@@ -239,6 +244,38 @@ impl Planner {
             }
         }
         true
+    }
+
+    /// Moves it to another time. It no longer rings or waits.
+    pub fn reschedule(&mut self, id: u64, due_ms: u64, repeat: Repeat) -> bool {
+        let Some(r) = self.reminders.iter_mut().find(|r| r.id == id) else {
+            return false;
+        };
+        (r.due_ms, r.repeat) = (due_ms, repeat);
+        (r.snoozed_ms, r.rung) = (None, 0);
+        self.reminders.sort_by_key(Reminder::at_ms);
+        true
+    }
+
+    pub fn is_ringing(&self) -> bool {
+        self.reminders.iter().any(Reminder::is_ringing)
+    }
+
+    /// Ticks off everything that is ringing, or puts it off. False if nothing was.
+    pub fn answer(&mut self, snooze: Option<u32>, now_ms: u64, zone: &TimeZone) -> bool {
+        let ringing: Vec<u64> = self
+            .reminders
+            .iter()
+            .filter(|r| r.is_ringing())
+            .map(|r| r.id)
+            .collect();
+        for id in &ringing {
+            match snooze {
+                Some(minutes) => self.snooze(*id, now_ms, minutes),
+                None => self.done(*id, now_ms, zone),
+            };
+        }
+        !ringing.is_empty()
     }
 
     pub fn snooze(&mut self, id: u64, now_ms: u64, minutes: u32) -> bool {

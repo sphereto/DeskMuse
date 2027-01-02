@@ -121,7 +121,7 @@
   </Card>
 
   <p class="note" role="status">{message}</p>
-  <p class="note">You can also just say “remind me at 5 to call mom” or “add milk to my list”.</p>
+  <p class="note">You can also just say “remind me to call mom after dinner” or “add milk to my list”.</p>
 </Page>
 
 <style>

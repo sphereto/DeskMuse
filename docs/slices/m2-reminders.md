@@ -12,20 +12,46 @@ Say it in the chat, or use the **Plans** button.
 | `remind me at 5 to call mom` | A reminder |
 | `remind me in 10 minutes to stretch` | A reminder |
 | `remind me every weekday at 17:45 to log off` | A repeating reminder (also every day, or every Monday and so on) |
+| `remind me to call mum after dinner` | A reminder at a time she works out (see below) |
+| `I have to call mum at 5, remind me` / `don't let me forget the bins before bed` | The same, in another order |
+| `remind me to call mum` | She asks when. `after work` or just `5` is enough |
 | `set an alarm for 6:15` / `wake me up at 7` | A reminder called "Alarm" |
 | `timer 10 minutes for the eggs` | A timer |
 | `add milk to my list` / `todo: pay rent` | A to-do |
 | `what's on my list` | She reads it back |
 | `done` / `snooze` / `snooze 30` | Answers something that is ringing |
+| `make it 6` / `actually make it tomorrow` / `push it back 10 minutes` | Moves what was planned in the last 5 minutes |
 | `cancel that` | Removes what was added last |
+| `cancel the dentist reminder` / `delete my alarm` | Removes that one. `undo that` brings it back |
+| `I usually have dinner at 8` | She uses that from then on |
 
 When something is due she waves and says it, and the chat window opens (without taking the keyboard) with **Done** and
 **Snooze**. Unanswered, she says it again every 5 minutes, 3 times in all.
 
+## Times she works out
+
+She always says the time back, and says so when she guessed what it depends on.
+
+| Words | Time, until you tell her yours |
+|---|---|
+| `when I wake up` | 7:10 AM (getting up at 7) |
+| `before` / `after breakfast` | 7:30 / 8:30 AM |
+| `before` / `after work` | 8:30 AM / 5:00 PM |
+| `before` / `after lunch` | 11:30 AM / 1:00 PM |
+| `after school` | 3:00 PM |
+| `before` / `after dinner` | 6:30 / 8:00 PM |
+| `before bed` | 10:00 PM |
+| `tomorrow`, `on the 15th`, `next week` (the Monday) | 9:00 AM |
+| `this weekend` | Saturday, 9:00 AM |
+| `in the afternoon` / `in the evening` / `tonight` | 3:00 / 7:00 / 8:00 PM |
+
+An alarm is never set to a time she made up: `wake me up in the morning` gets a question.
+
 ## How it works
 
 - `crates/planner`: the data, the repeat rules and the plain-phrase parser. No Tauri, no AI, no clock of its own.
-- `apps/stage/src-tauri/src/plans.rs`: saves it, rings it, answers chat requests.
+  `times.rs` works out times, `phrase.rs` what is asked for, `talk.rs` the questions, answers and corrections.
+- `apps/stage/src-tauri/src/plans.rs`: saves it and rings it.
 - Saved to `planner.enc` with the same key as her memory, so the memory recovery key covers it too.
 - A message that is a request is handled on this PC. It is not sent to an AI, not learned from and not kept in her
   transcript.
@@ -34,6 +60,7 @@ When something is due she waves and says it, and the chat window opens (without 
 
 - Reminders ring only while the app runs. Missed ones ring at the next start. **Start with Windows** helps.
 - The chat window does not open over a full-screen app. She still says it.
-- Only English, and only fairly plain wordings. Anything else is ordinary talk.
-- The plan also has AI creating reminders from free wording. That is not built.
+- Only English. Wordings she does not know are ordinary talk, or go to the AI if you connected one
+  ([M4c](m4c-loose-phrasing.md)).
+- One time for each reminder, and repeats only every day, every weekday or every week. She says so when asked for more.
 - A custom clip for the wave goes in `reaction.alert.vrma`.
