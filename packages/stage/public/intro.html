@@ -17,14 +17,15 @@ nav button[aria-pressed=true]{background:#222;border-color:#222;color:#fff}
 </style><style>
 html,body{background:transparent!important}
 nav,#plus,.grain{display:none!important}
-#museCard{position:fixed;inset:0;background:radial-gradient(circle at 50% 42%,#fff 20%,#eceef0 100%);
-  clip-path:inset(calc(50% - 170px) calc(50% - 300px) round 14px);opacity:0;transition:clip-path .6s ease-in-out,opacity .2s}
-.covering #museCard{opacity:1}
-#loader{opacity:0;transition:opacity .5s}
-.grown #museCard{clip-path:inset(0 0 round 0)}
-.playing #loader{opacity:1}
-.gone #museCard,.gone #loader{opacity:0;transition:opacity 1.1s}
-</style></head><body><div id="museCard"></div><main id="loader" aria-label="DeskMuse">
+@font-face{font-family:Manrope;src:url(manrope.woff2);font-weight:100 900}
+#museCard{position:fixed;inset:0;background:radial-gradient(circle at 50% 42%,#fff 20%,#eceef0 100%);opacity:0}
+#loader{opacity:0}
+.playing #museCard,.playing #loader{opacity:1}
+#skip{position:fixed;z-index:1;white-space:nowrap;left:50%;bottom:36px;transform:translateX(-50%);margin:0;padding:10px 18px;border-radius:99px;background:#fff;font:500 15px Manrope,system-ui,sans-serif;color:#4a4f5c;visibility:hidden}
+.once #skip{visibility:visible}
+.gone #skip{visibility:hidden}
+.playing.gone #museCard,.playing.gone #loader{opacity:0;transition:opacity 1.1s}
+</style></head><body><div id="museCard"></div><p id="skip" role="status"></p><main id="loader" aria-label="DeskMuse">
 <svg class="grain" width="100%" height="100%"><filter id="g"><feTurbulence baseFrequency=".8" numOctaves="3"/><feColorMatrix type="saturate" values="0"/></filter><rect width="100%" height="100%" filter="url(#g)"/></svg>
 <canvas id="c"></canvas>
 <nav><button data-style="1" aria-pressed="false">Frosted glass</button><button data-style="2" aria-pressed="false">Pearl</button><button data-style="3" aria-pressed="false">Double exposure</button><button data-style="4" aria-pressed="false">Hologram</button><button data-style="5" aria-pressed="false">Ink</button><button data-style="6" aria-pressed="true">Sky glitch</button></nav>

@@ -114,6 +114,9 @@ def main():
     broken = out / "broken.vrm"
     broken.write_bytes(MODEL.read_bytes()[:100_000])
 
+    # The same as her look from an earlier day: she has to start as Koharu all the same.
+    shutil.copy(broken, data / "character.vrm")
+
     clip = out / "dance.test.vrma"
     clip.write_bytes(small_clip())
 
@@ -256,6 +259,9 @@ def main():
          "[engine] due answered" in text and "[renderer] back in her place" in text),
         ("she can see which program is in front", "[engine] sees which program is in front" in text),
         ("a broken character file was refused", "isn\u2019t a working vrm file" in low),
+        ("a broken look at the start was swapped for her own",
+         "model could not be loaded" in text and "the character file was not used" in text
+         and "she cannot be shown" not in text),
         ("another character was put on", text.count("[renderer] character: ") >= 2),
         ("a dropped animation was learned", "[renderer] clip loaded: dance.test" in text),
         ("no page asked for something that is not there", "not found" not in low),

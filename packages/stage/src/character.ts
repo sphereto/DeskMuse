@@ -60,7 +60,7 @@ export interface BodySegment {
   radius: number;
 }
 
-/** Anything that can stand on the stage: the placeholder figure or a loaded VRM. */
+/** Someone who can stand on the stage. */
 export interface Character {
   readonly root: THREE.Object3D;
   /** Human-readable description for the debug HUD. */

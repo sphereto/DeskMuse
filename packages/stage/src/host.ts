@@ -53,8 +53,10 @@ export interface Host {
   options(): Promise<RendererOptions>;
   /** Sends a line to the terminal that started the app (the Stage window has no visible console). */
   log(message: string): void;
-  /** Raw bytes of the model she wears, or null when there is none. */
-  loadModel(): Promise<ArrayBuffer | null>;
+  /** Raw bytes of the model she wears, or with `builtIn` of the one she came with. */
+  loadModel(builtIn: boolean): Promise<ArrayBuffer>;
+  /** She cannot be shown at all: tell the user why, outside this window. */
+  cannotShow(why: "model" | "graphics"): void;
   /** The user gave her another model: load it again. */
   onCharacter(callback: () => void): void;
   /** That model cannot be shown. Resolves to true when there is another one to load instead. */
@@ -135,12 +137,11 @@ async function createTauriHost(): Promise<Host> {
     async options() {
       return invoke<RendererOptions>("renderer_options");
     },
-    async loadModel() {
-      try {
-        return await invoke<ArrayBuffer>("read_model");
-      } catch {
-        return null; // no model on disk: the placeholder figure is used
-      }
+    async loadModel(builtIn) {
+      return invoke<ArrayBuffer>("read_model", { builtIn });
+    },
+    cannotShow(why) {
+      void invoke("cannot_show", { why });
     },
     onCharacter(callback) {
       void listen("character-changed", () => callback());
@@ -315,11 +316,14 @@ function createBrowserHost(): Host {
     async options() {
       return { debug: params.get("debug") === "1", quality: params.get("quality"), size: Number(params.get("size") ?? 1), idlePreview: params.get("idle") };
     },
-    async loadModel() {
-      const url = params.get("model");
-      if (!url) return null;
-      const response = await fetch(url);
-      return response.ok ? response.arrayBuffer() : null;
+    // Koharu herself, from the development server (vite.config.ts), or `?model=<address>`.
+    async loadModel(builtIn) {
+      const response = await fetch((!builtIn && params.get("model")) || "koharu.vrm");
+      if (!response.ok) throw new Error(`no model: ${response.status}`);
+      return response.arrayBuffer();
+    },
+    cannotShow(why) {
+      document.body.append(`She cannot be shown (${why}).`);
     },
     onCharacter() {},
     characterFailed: async () => false,

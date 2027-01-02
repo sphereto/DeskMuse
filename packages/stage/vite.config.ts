@@ -1,11 +1,23 @@
+import { createReadStream } from "node:fs";
 import { resolve } from "node:path";
 import { svelte } from "@sveltejs/vite-plugin-svelte";
+import type { Connect, Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+
+/** Lets a plain browser show Koharu. The app has her built in, so she is not copied into the build. */
+const koharu = (): Plugin => {
+  const serve = (server: { middlewares: Connect.Server }): void => {
+    server.middlewares.use("/koharu.vrm", (_request, response) => {
+      createReadStream(resolve(__dirname, "../../characters/koharu/model.vrm")).pipe(response);
+    });
+  };
+  return { name: "koharu", configureServer: serve, configurePreviewServer: serve };
+};
 
 // Tauri expects a fixed dev port (see apps/stage/src-tauri/tauri.conf.json).
 export default defineConfig({
   clearScreen: false,
-  plugins: [svelte()],
+  plugins: [svelte(), koharu()],
   server: { port: 1420, strictPort: true },
   build: {
     target: "es2022",

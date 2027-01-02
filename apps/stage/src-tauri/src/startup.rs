@@ -23,8 +23,6 @@ pub const AT_STARTUP: &str = "--autostart";
 pub struct Progress {
     progress: u8,
     text: String,
-    /// Its contents fade out before the intro grows from it.
-    leaving: bool,
 }
 
 pub struct Startup {
@@ -56,7 +54,6 @@ pub fn prepare(app: &AppHandle) {
         now: Mutex::new(Progress {
             progress: 20,
             text: "Loading Koharu’s model…".into(),
-            leaving: false,
         }),
         finished: Mutex::new(false),
         drawn: AtomicBool::new(false),
@@ -91,6 +88,10 @@ fn supervise(app: &AppHandle) {
     }
     let started = Instant::now();
     while started.elapsed() < LONGEST && !crate::stage_is_ready(app) {
+        // She cannot be shown, and the user has been told.
+        if is_finished(app) {
+            return;
+        }
         std::thread::sleep(Duration::from_millis(50));
     }
     if crate::stage_is_ready(app) {
@@ -159,7 +160,7 @@ fn close(app: &AppHandle, label: &str) {
 }
 
 /// Shows her and removes the startup windows. Safe to call more than once.
-fn finish(app: &AppHandle) {
+pub fn finish(app: &AppHandle) {
     let startup = app.state::<Startup>();
     let mut finished = startup.finished.lock().unwrap_or_else(|p| p.into_inner());
     if std::mem::replace(&mut *finished, true) {
@@ -182,12 +183,7 @@ pub fn startup_state(app: AppHandle) -> Progress {
     now.clone()
 }
 
-/// The intro has loaded and is about to cover the loading window, whose contents fade out first.
-#[tauri::command]
-pub fn intro_ready(app: AppHandle) {
-    update(&app, |now| now.leaving = true);
-}
-
+/// The intro covers the whole screen, so the loading window behind it can go.
 #[tauri::command]
 pub async fn intro_painted(app: AppHandle) {
     if crate::logging() {

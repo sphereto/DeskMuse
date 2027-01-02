@@ -14,6 +14,7 @@ pub mod front;
 pub mod idle;
 pub mod mic;
 pub mod music;
+pub mod notice;
 pub mod power;
 pub mod protect;
 pub mod speech;

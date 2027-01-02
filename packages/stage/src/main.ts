@@ -1,9 +1,9 @@
 import type { ClipSlot } from "./clips";
 import { createHost, type Host } from "./host";
-import { PlaceholderCharacter } from "./placeholder";
 import { resolveQuality } from "./presets";
 import { Stage } from "./stage";
 import { VrmCharacter } from "./vrm";
+import { loadLook } from "./wear";
 import type { Character } from "./character";
 import "./floating/characterMenu";
 
@@ -32,10 +32,15 @@ async function main(): Promise<void> {
     });
   } catch (error) {
     host.log(`could not start WebGL: ${String(error)}`);
+    host.cannotShow("graphics");
     throw error;
   }
 
-  const character = (await loadCharacter(host)) ?? new PlaceholderCharacter();
+  const character = await loadLook(host, (bytes) => VrmCharacter.fromBuffer(bytes));
+  if (!character) {
+    host.cannotShow("model");
+    return;
+  }
   host.log(`character: ${character.label}`);
   stage.setCharacter(character);
   await loadClips(host, character);
@@ -65,21 +70,6 @@ async function loadClips(host: Host, character: Character, find?: string): Promi
   return found;
 }
 
-/** Loads the model she wears. One that cannot be shown is reported, and the look before it is tried. */
-async function loadCharacter(host: Host): Promise<Character | null> {
-  // The user's file, the one before it, and the built-in one.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    try {
-      const bytes = await host.loadModel();
-      return bytes ? await VrmCharacter.fromBuffer(bytes) : null;
-    } catch (error) {
-      host.log(`model could not be loaded: ${String(error)}`);
-      if (!(await host.characterFailed(String(error)))) return null;
-    }
-  }
-  return null;
-}
-
 /** Changes her model or her clips while she is on screen. She keeps the old model until the new one is ready. */
 function watchCharacter(host: Host, stage: Stage, wearing: Character): void {
   // One at a time, so files dropped in quick succession cannot finish in the wrong order.
@@ -89,7 +79,7 @@ function watchCharacter(host: Host, stage: Stage, wearing: Character): void {
   };
   host.onCharacter(() =>
     next(async () => {
-      const character = await loadCharacter(host);
+      const character = await loadLook(host, (bytes) => VrmCharacter.fromBuffer(bytes));
       if (!character) return;
       await loadClips(host, character);
       stage.setCharacter(character);

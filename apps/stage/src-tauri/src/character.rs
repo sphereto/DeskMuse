@@ -5,6 +5,7 @@
 use crate::engine;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::ipc::Response;
 use tauri::{AppHandle, Emitter, Manager};
 
@@ -109,19 +110,37 @@ fn changed(app: &AppHandle) {
     let _ = app.emit("her-changed", ());
 }
 
-/// The model to wear, as raw bytes.
+/// The model to wear, as raw bytes: the user's, or else (and always with `built_in`) the one she came with.
 #[tauri::command]
-pub async fn read_model(app: AppHandle) -> Result<Response, String> {
-    let own = files(&app).map(|f| f.now).filter(|now| now.is_file());
+pub async fn read_model(app: AppHandle, built_in: bool) -> Response {
+    let own = || Response::new(DEFAULT_MODEL.to_vec());
+    if built_in {
+        return own();
+    }
+    let theirs = files(&app).map(|f| f.now).filter(|now| now.is_file());
     let Some(path) = std::env::var_os("COMPANION_VRM")
         .map(PathBuf::from)
-        .or(own)
+        .or(theirs)
         .or_else(development_model)
     else {
-        return Ok(Response::new(DEFAULT_MODEL.to_vec()));
+        return own();
     };
-    let bytes = fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(Response::new(bytes))
+    match fs::read(&path) {
+        Ok(bytes) => Response::new(bytes),
+        // Locked by another program, perhaps. The file stays where it is for the next start.
+        Err(e) => {
+            eprintln!("warning: cannot read {}: {e}", path.display());
+            // The intro asks for the same file; once is enough.
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if !SAID.swap(true, Ordering::SeqCst) {
+                let _ = app.state::<engine::EngineHandle>().say(
+                    "I couldn\u{2019}t open your character\u{2019}s file, so I came as myself."
+                        .into(),
+                );
+            }
+            own()
+        }
+    }
 }
 
 /// `assets-local/model.vrm`, looked for upward from the working directory and from the program.
@@ -153,6 +172,26 @@ pub async fn character_failed(app: AppHandle, reason: String) -> bool {
         .state::<engine::EngineHandle>()
         .say("That character didn\u{2019}t load, so I changed back.".into());
     true
+}
+
+/// Nothing could be drawn: not the user's model and not her own. Says so in a plain window, once.
+#[tauri::command]
+pub async fn cannot_show(app: AppHandle, why: String) {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    eprintln!("warning: she cannot be shown: {why}");
+    crate::startup::finish(&app);
+    if SAID.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let text = if why == "graphics" {
+        "Koharu can\u{2019}t appear because this PC\u{2019}s graphics could not be started.\n\n\
+         Updating the graphics driver and restarting the PC usually fixes this."
+    } else {
+        "Koharu couldn\u{2019}t be loaded.\n\n\
+         Close some other programs and start DeskMuse again. If it keeps happening, install it again: \
+         your reminders and settings are kept."
+    };
+    std::thread::spawn(move || platform_win::notice::show("DeskMuse", text));
 }
 
 /// Back to the look she came with. The user's file stays, under its "before" name.

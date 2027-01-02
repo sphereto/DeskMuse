@@ -7,8 +7,7 @@
   @font-face { font-family: Manrope; src: url(manrope.woff2); font-weight: 100 900; }
   html, body { margin: 0; overflow: hidden; background: transparent; font-family: Manrope, system-ui, sans-serif; user-select: none; }
   #card { position: absolute; left: 20px; top: 20px; width: 600px; height: 340px; overflow: hidden; border-radius: 14px; background: #fbfbfd; box-shadow: 0 8px 18px rgba(60, 70, 110, 0.35); }
-  #card > * { position: absolute; transition: opacity 0.25s; }
-  .leaving > * { opacity: 0; }
+  #card > * { position: absolute; }
   img { right: -34px; top: 22px; height: 388px; }
   h1 { left: 44px; top: 100px; margin: 0; font: 300 60px/1.2 Outfit, sans-serif; color: #15161c; }
   p { left: 46px; top: 174px; margin: 0; font: 300 15px Outfit, sans-serif; color: #6d7385; }
@@ -30,7 +29,6 @@
     if (!s) return;
     document.getElementById("fill").style.width = `${s.progress}%`;
     document.getElementById("status").textContent = s.text;
-    document.getElementById("card").classList.toggle("leaving", s.leaving);
   }, 80);
 </script>
 </html>
