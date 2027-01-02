@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { boxTime, choiceFrom, countdown, dueSoon, plansWhen, repeatFrom, type PlansView, type ReminderView } from "../plansview";
+  import { boxTime, choiceFrom, countdown, dueSoon, plansWhen, repeatFrom, timerName, type PlansView, type ReminderView } from "../plansview";
   import type { PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
   import Checkbox from "./ui/Checkbox.svelte";
+  import IconButton from "./ui/IconButton.svelte";
+  import Menu from "./ui/Menu.svelte";
   import Page from "./ui/Page.svelte";
   import Row from "./ui/Row.svelte";
 
@@ -17,6 +19,8 @@
   let repeat = $state("once");
   let todoText = $state("");
   let noteText = $state("");
+  let timerText = $state("");
+  let timerMinutes = $state(10);
   let now = $state(Date.now());
 
   /** The one thing being changed, as it is in its boxes. `at` is empty for a to-do or a note. */
@@ -36,7 +40,7 @@
   const nameOf = (r: ReminderView): string => (r.kind === "alarm" && r.text !== "Alarm" ? `Alarm: ${r.text}` : r.text);
 
   $effect(() => {
-    if (timers.length === 0) return;
+    if (timers.every((t) => t.pausedMs !== null)) return;
     now = Date.now();
     const ticking = window.setInterval(() => (now = Date.now()), 500);
     return () => window.clearInterval(ticking);
@@ -125,6 +129,11 @@
     }
   }
 
+  async function addTimer(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    if (await send({ type: "addTimer", text: timerText, ms: timerMinutes * 60_000 })) timerText = "";
+  }
+
   async function addTodo(event: SubmitEvent): Promise<void> {
     event.preventDefault();
     if (await send({ type: "addTodo", text: todoText })) todoText = "";
@@ -168,10 +177,17 @@
 {/snippet}
 
 {#snippet actions(id: number, text: string, reminder?: ReminderView)}
-  <div class="line">
-    <Button kind="quiet" aria-label="Edit: {text}" onclick={() => edit(id, text, reminder)}>Edit</Button>
-    <Button kind="quiet" aria-label="Delete: {text}" onclick={() => remove(id)}>Delete</Button>
-  </div>
+  <Menu
+    label="Actions for {text}"
+    items={[
+      { label: "Edit", onselect: () => edit(id, text, reminder) },
+      { label: "Delete", danger: true, onselect: () => remove(id) },
+    ]}
+  />
+{/snippet}
+
+{#snippet todoActions()}
+  <Menu small label="Actions for the list" items={[{ label: `Clear ${finished} finished`, danger: true, onselect: () => remove(null) }]} />
 {/snippet}
 
 {#snippet bar()}
@@ -201,19 +217,41 @@
     </div>
   {/each}
 
-  {#if timers.length > 0}
-    <Card title="Timers">
-      {#each timers as t (t.id)}
-        <Row tall>
-          <div class="grow">{t.text}<strong class="left">{countdown(t.atMs - now)}</strong></div>
-          <div class="line">
-            <Button kind="quiet" aria-label="One more minute: {t.text}" onclick={() => send({ type: "change", id: t.id, text: t.text, atMs: t.atMs + 60_000, repeat: null })}>+1 min</Button>
-            <Button kind="quiet" aria-label="Stop: {t.text}" onclick={() => remove(t.id)}>Stop</Button>
-          </div>
-        </Row>
-      {/each}
-    </Card>
-  {/if}
+  <Card title="Timers">
+    {#each timers as t (t.id)}
+      {@const left = t.pausedMs ?? t.atMs - now}
+      {@const name = timerName(t)}
+      <Row tall>
+        <div class="grow timer">
+          <span class="name">{name}{#if t.pausedMs !== null}<small class="muted">Paused</small>{/if}</span>
+          <strong class={["left", { muted: t.pausedMs !== null }]}>{countdown(left)}</strong>
+          {#if t.lengthMs > 0}<div class="track" aria-hidden="true"><div style:--left={Math.min(1, left / t.lengthMs)}></div></div>{/if}
+        </div>
+        <div class="line tight">
+          {#if t.pausedMs === null}
+            <IconButton icon="pause" label="Pause {name}" title="Pause" onclick={() => send({ type: "pauseTimer", id: t.id })} />
+          {:else}
+            <IconButton icon="play" label="Resume {name}" title="Resume" onclick={() => send({ type: "resumeTimer", id: t.id })} />
+          {/if}
+          <Menu
+            label="Actions for {name}"
+            items={[
+              { label: "Add 1 minute", onselect: () => send({ type: "extendTimer", id: t.id, ms: 60_000 }) },
+              { label: "Add 5 minutes", onselect: () => send({ type: "extendTimer", id: t.id, ms: 300_000 }) },
+              ...(t.lengthMs > 0 ? [{ label: "Start over", onselect: () => send({ type: "restartTimer", id: t.id }) }] : []),
+              { label: "Stop timer", danger: true, onselect: () => remove(t.id) },
+            ]}
+          />
+        </div>
+      </Row>
+    {/each}
+    <form class="line add" onsubmit={addTimer}>
+      <input class="field grow" bind:value={timerText} placeholder="Tea, pasta, a break…" aria-label="Timer name" maxlength="200" />
+      <input class="field minutes" type="number" bind:value={timerMinutes} min="1" max="1440" aria-label="Minutes" required />
+      <span class="muted">min</span>
+      <Button type="submit" kind="primary">Start</Button>
+    </form>
+  </Card>
 
   <Card title="Reminders">
     {#each waiting as r (r.id)}
@@ -241,7 +279,7 @@
     </form>
   </Card>
 
-  <Card title="To do">
+  <Card title="To do" actions={finished > 0 ? todoActions : undefined}>
     {#each todos as t (t.id)}
       {#if editing?.id === t.id}
         {@render editor("To-do item")}
@@ -257,12 +295,6 @@
     {:else}
       <Row><span class="muted">The list is empty.</span></Row>
     {/each}
-    {#if finished > 0}
-      <Row>
-        <span class="muted">{finished} finished</span>
-        <Button kind="quiet" onclick={() => remove(null)}>Clear finished</Button>
-      </Row>
-    {/if}
     <form class="line add" onsubmit={addTodo}>
       <input class="field grow" bind:value={todoText} placeholder="Add to the list…" aria-label="To-do item" required maxlength="200" />
       <Button type="submit" kind="primary">Add</Button>
@@ -313,6 +345,41 @@
   .left {
     display: block;
     font-variant-numeric: tabular-nums;
+  }
+
+  .timer {
+    padding-block: var(--space-2);
+  }
+
+  .name {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    overflow-wrap: anywhere;
+  }
+
+  .track {
+    height: var(--space-1);
+    margin-top: var(--space-1);
+    border-radius: var(--radius-pill);
+    background: var(--color-track);
+    overflow: hidden;
+  }
+
+  .track > div {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--color-accent);
+    transform: translateX(calc((var(--left) - 1) * 100%));
+  }
+
+  .tight {
+    gap: 0;
+  }
+
+  .minutes {
+    flex: none;
+    width: calc(var(--space-4) * 4);
   }
 
   .removed {

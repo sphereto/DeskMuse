@@ -4,6 +4,7 @@
   import type { HelperView, PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
+  import Menu from "./ui/Menu.svelte";
   import Page from "./ui/Page.svelte";
   import Row from "./ui/Row.svelte";
 
@@ -44,6 +45,10 @@
   });
 </script>
 
+{#snippet logActions()}
+  <Menu small label="Actions for what was done" items={[{ label: "Clear this list", danger: true, confirm: "Clear it for good?", onselect: () => send({ type: "clearLog" }) }]} />
+{/snippet}
+
 <Page>
   {#if view?.ask}
     {@const ask = view.ask}
@@ -64,7 +69,7 @@
       <Row tall>
         <div class="grow">“{r.name}”<small class="muted">{r.steps.join(", ")}</small></div>
         <Button kind="quiet" tone="accent" aria-label="Run: {r.name}" onclick={() => send({ type: "runRoutine", name: r.name })}>Run</Button>
-        <Button kind="quiet" aria-label="Delete: {r.name}" onclick={() => send({ type: "forgetRoutine", name: r.name })}>Delete</Button>
+        <Menu label="Actions for {r.name}" items={[{ label: "Delete", danger: true, confirm: "Delete for good?", onselect: () => send({ type: "forgetRoutine", name: r.name }) }]} />
       </Row>
     {:else}
       <Row><span class="muted">One name for several things at once.</span></Row>
@@ -79,17 +84,14 @@
   </Card>
   <p class="note failed" role="status">{message}</p>
 
-  <Card title="Done for you">
+  <Card title="Done for you" actions={view?.log.length ? logActions : undefined}>
     {#each view?.log.slice(0, 30) ?? [] as entry, i (i)}
       <Row tall><div class="grow">{entry.what}<small class="muted">{plansWhen(entry.atMs, Date.now())}</small></div></Row>
     {:else}
       <Row><span class="muted">Nothing yet.</span></Row>
     {/each}
-    {#if view?.canPutBack || view?.log.length}
-      <div class="line add">
-        {#if view.canPutBack}<Button grow onclick={() => send({ type: "putBack" })}>Undo tidying</Button>{/if}
-        {#if view.log.length}<Button grow onclick={() => send({ type: "clearLog" })}>Clear</Button>{/if}
-      </div>
+    {#if view?.canPutBack}
+      <div class="line add"><Button grow onclick={() => send({ type: "putBack" })}>Undo tidying</Button></div>
     {/if}
   </Card>
   <p class="note">Try: drop a file on the character and say “summarize it”, “translate what I copied to Spanish”, or “tidy my downloads”.</p>

@@ -38,6 +38,10 @@ export interface ReminderView {
   repeat: unknown;
   every: string;
   ringing: boolean;
+  /** How long a timer was set for, or 0 if that is not known. */
+  lengthMs: number;
+  /** What a paused timer has left. */
+  pausedMs: number | null;
 }
 
 /** What the engine reports (see `plans_get` in the app). */
@@ -74,6 +78,14 @@ export function plansWhen(atMs: number, nowMs: number, every = ""): string {
             });
   const time = at.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
   return [`${day} ${time}`, every].filter(Boolean).join(" · ");
+}
+
+/** "Tea", or "10 min timer" for one that was given no name. */
+export function timerName(timer: Pick<ReminderView, "text" | "lengthMs">): string {
+  if (timer.text !== "Timer" || timer.lengthMs <= 0) return timer.text;
+  const [h, m, s] = [Math.floor(timer.lengthMs / 3_600_000), Math.floor(timer.lengthMs / 60_000) % 60, Math.round(timer.lengthMs / 1000) % 60];
+  const parts = [h && `${h} h`, m && `${m} min`, s && `${s} s`].filter(Boolean);
+  return `${parts.join(" ")} timer`;
 }
 
 /** What is left on a timer: "4:05", "1:02:09". */

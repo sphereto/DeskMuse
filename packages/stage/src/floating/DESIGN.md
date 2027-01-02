@@ -9,8 +9,9 @@ first rule.
 2. **Reuse before you draw.** Look in `ui/` first. A new part goes in `ui/` if a second screen could use it.
 3. **One font:** Manrope (`--font`), bundled in `public/fonts`. Menus drawn by Windows keep the system font.
 4. **Space in steps of 4** (`--space-*`). 16 around a window's content, 12 between cards.
-5. **One primary button** per group of actions. Row actions are `quiet`. Destructive ones use `tone="danger"` and ask
-   twice.
+5. **One primary button** per group of actions. On a row, only the one action people
+   use most stays in sight; the rest go in its `Menu` (the three dots). What takes something away is marked `danger`:
+   red, last, under a line. If it cannot be undone it also asks once more (`confirm`).
 6. **Switch for a setting, Checkbox for a list item.** A switch applies at once, unless it sits in a form with Save.
 7. **Related things share a Card**, one item per Row. Highlight a card only for what needs attention now.
 8. **Accessible by default:** every icon button has a label, every field a label, focus is always visible, text keeps
@@ -38,6 +39,7 @@ first rule.
 | `--color-accent` | primary action, focus | #3f66a6 | #93b4e6 |
 | `--color-on-accent` | text on accent | #ffffff | #11131a |
 | `--color-accent-soft` | your messages, due reminder | #e8eef8 | #26344d |
+| `--color-danger-soft` | behind a destructive menu item | #fbecea | #3b2628 |
 | `--color-danger` | errors, destructive | #a8362f | #f08b83 |
 
 ## Parts (`ui/`)
@@ -49,6 +51,7 @@ first rule.
 | `Card`, `Row` | grouped content |
 | `Button` | `primary`, `secondary`, `quiet` |
 | `IconButton`, `Icon` | actions shown as a picture |
+| `Menu` | the three dots: every other action on a row, a card or a window |
 | `Switch`, `Checkbox` | on/off, ticked off |
 
 Text boxes and drop-downs use `class="field"`.

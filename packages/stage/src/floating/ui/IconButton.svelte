@@ -9,12 +9,14 @@
     /** Filled with the accent colour: the one action that is live right now. */
     active?: boolean;
     narrow?: boolean;
+    /** For a line of small text. */
+    small?: boolean;
   }
 
-  let { icon, label, active = false, narrow = false, title = label, type = "button", ...rest }: Props = $props();
+  let { icon, label, active = false, narrow = false, small = false, title = label, type = "button", ...rest }: Props = $props();
 </script>
 
-<button {...rest} {type} {title} aria-label={label} class={{ active, narrow }}><Icon name={icon} /></button>
+<button {...rest} {type} {title} aria-label={label} class={{ active, narrow, small }}><Icon name={icon} /></button>
 
 <style>
   button {
@@ -38,6 +40,11 @@
   .narrow {
     width: calc(var(--space-5) + var(--space-1));
     cursor: grab;
+  }
+
+  .small {
+    width: calc(var(--space-5) + var(--space-1));
+    height: calc(var(--space-5) + var(--space-1));
   }
 
   .active,

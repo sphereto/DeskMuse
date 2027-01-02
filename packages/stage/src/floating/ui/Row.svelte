@@ -21,6 +21,11 @@
     border-top: 1px solid var(--color-line);
   }
 
+  /* The dots line up with the card's contents, not the empty space around them. */
+  .row :global(.menu) {
+    margin-right: calc(-1 * var(--space-2));
+  }
+
   .tall {
     min-height: var(--size-row-tall);
   }

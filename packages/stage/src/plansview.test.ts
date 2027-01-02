@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { boxTime, choiceFrom, countdown, dueSoon, plansWhen, repeatFrom } from "./plansview";
+import { boxTime, choiceFrom, countdown, timerName, dueSoon, plansWhen, repeatFrom } from "./plansview";
 
 const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
 
@@ -42,5 +42,13 @@ describe("the Plans panel", () => {
   it("starts the time box on a round five minutes, rolling into the next day", () => {
     expect(dueSoon(new Date(2026, 11, 23, 15, 2))).toBe("2026-12-23T15:15");
     expect(dueSoon(new Date(2026, 11, 23, 23, 49))).toBe("2026-12-24T00:00");
+  });
+});
+
+describe("timerName", () => {
+  it("tells timers without a name apart by their length", () => {
+    expect(timerName({ text: "Tea", lengthMs: 60_000 })).toBe("Tea");
+    expect(timerName({ text: "Timer", lengthMs: 5_430_000 })).toBe("1 h 30 min 30 s timer");
+    expect(timerName({ text: "Timer", lengthMs: 0 })).toBe("Timer");
   });
 });

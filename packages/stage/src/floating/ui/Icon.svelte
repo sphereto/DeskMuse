@@ -18,6 +18,8 @@
   }
 
   .grip,
+  .dots,
+  .pause,
   .more {
     stroke-width: 2.4;
   }

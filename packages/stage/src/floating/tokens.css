@@ -16,6 +16,7 @@
   --color-on-accent: #ffffff;
   --color-accent-soft: #e8eef8; /* your bubble, due reminder */
   --color-danger: #a8362f;
+  --color-danger-soft: #fbecea; /* behind a destructive menu item */
   --color-shadow: rgb(10 12 20 / 0.12);
 
   /* Type */
@@ -73,6 +74,7 @@
     --color-on-accent: #11131a;
     --color-accent-soft: #26344d;
     --color-danger: #f08b83;
+    --color-danger-soft: #3b2628;
     --color-shadow: rgb(0 0 0 / 0.4);
   }
 }

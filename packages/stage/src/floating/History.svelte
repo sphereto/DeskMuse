@@ -19,6 +19,7 @@
   import Button from "./ui/Button.svelte";
   import Header from "./ui/Header.svelte";
   import IconButton from "./ui/IconButton.svelte";
+  import Menu from "./ui/Menu.svelte";
 
   let { bridge }: { bridge: Bridge } = $props();
 
@@ -36,14 +37,13 @@
   let footer = $state<Footer | null>(null);
   let problem = $state("");
   let copied = $state("");
-  /** The exchange that the next click deletes, or "all". */
+  /** The exchange that the next click deletes. */
   let sure = $state("");
   /** Something was said while the user was reading further up. */
   let below = $state(false);
   let log: HTMLDivElement;
   let searchBox = $state<HTMLInputElement>();
   let thinkTimer = 0;
-  let sureTimer = 0;
   let copyTimer = 0;
   let findTimer = 0;
   let asked = 0;
@@ -148,20 +148,7 @@
     }
   }
 
-  /** Deleting takes two clicks, because it cannot be undone. True on the second. */
-  function confirmed(what: string): boolean {
-    window.clearTimeout(sureTimer);
-    if (sure === what) {
-      sure = "";
-      return true;
-    }
-    sure = what;
-    sureTimer = window.setTimeout(() => (sure = ""), 4000);
-    return false;
-  }
-
   async function remove(exchange: string): Promise<void> {
-    if (!confirmed(exchange)) return;
     const op = forgetOp(exchange.startsWith("saved-") ? shown : session, exchange);
     if (op && !(await ask(op))) return;
     const rest = (list: Message[]): Message[] => list.filter((m) => m.exchange !== exchange);
@@ -169,7 +156,7 @@
   }
 
   async function clearAll(): Promise<void> {
-    if (confirmed("all") && (await ask({ type: "clear" }))) empty();
+    if ((await ask({ type: "clear" }))) empty();
   }
 
   function empty(): void {
@@ -245,7 +232,7 @@
       await readSaved();
       void scrollDown();
     })();
-    return () => [thinkTimer, sureTimer, copyTimer, findTimer].forEach((t) => window.clearTimeout(t));
+    return () => [thinkTimer, copyTimer, findTimer].forEach((t) => window.clearTimeout(t));
   });
 </script>
 
@@ -253,9 +240,12 @@
 
 <main>
   <Header closeLabel="Hide history" onclose={() => bridge.hideHistory()}>
-    <div class="line">
+    <div class="line tight">
       <h1 class="grow">History</h1>
       <IconButton icon="search" label="Search" title="Search (Ctrl+F)" aria-expanded={searching} onclick={() => (searching ? closeSearch() : openSearch())} />
+      {#if saved.length + session.length > 0}
+        <Menu label="Actions for the history" items={[{ label: "Clear history", danger: true, confirm: "Delete all of it?", onselect: clearAll }]} />
+      {/if}
     </div>
   </Header>
 
@@ -280,11 +270,18 @@
             <small class="failed">Not sent</small>
             <Button kind="quiet" tone="accent" onclick={() => again(m)}>Try again</Button>
           {:else}
-            <small>{timeOf(m.time)}</small>
+            <small role={copied === m.id ? "status" : undefined}>{copied === m.id ? "Copied" : timeOf(m.time)}</small>
           {/if}
-          <span class={["actions", { kept: copied === m.id || sure === m.exchange }]}>
-            <Button kind="quiet" onclick={() => copy(m)}>{copied === m.id ? "Copied" : "Copy"}</Button>
-            <Button kind="quiet" tone={sure === m.exchange ? "danger" : undefined} onclick={() => remove(m.exchange)}>{sure !== m.exchange ? "Delete" : shown.filter((x) => x.exchange === m.exchange).length > 1 ? "Delete both?" : "Sure?"}</Button>
+          <span class="actions">
+            <Menu
+              small
+              label="Actions for this message"
+              onarm={(armed) => (sure = armed ? m.exchange : "")}
+              items={[
+                { label: "Copy", onselect: () => copy(m) },
+                { label: "Delete", danger: true, confirm: shown.filter((x) => x.exchange === m.exchange).length > 1 ? "Delete both?" : "Delete for good?", onselect: () => remove(m.exchange) },
+              ]}
+            />
           </span>
         </div>
       </div>
@@ -300,12 +297,9 @@
     <div class="jump"><Button kind="primary" onclick={scrollDown}>New message</Button></div>
   {/if}
 
-  {#if problem || footer || shown.length > 0}
+  {#if problem || footer}
     <footer class={problem ? "high" : footer?.level}>
       <span class="grow" role="status">{problem || footer?.text}</span>
-      {#if shown.length > 0 && !looking}
-        <Button kind="quiet" tone={sure === "all" ? "danger" : undefined} onclick={clearAll}>{sure === "all" ? "Delete all of it?" : "Clear"}</Button>
-      {/if}
     </footer>
   {/if}
 </main>
@@ -322,6 +316,10 @@
     font-size: var(--text-xl);
     font-weight: var(--weight-title);
     letter-spacing: -0.01em;
+  }
+
+  .tight {
+    gap: 0;
   }
 
   .log {
@@ -397,7 +395,7 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    min-height: var(--space-5);
+    min-height: calc(var(--space-5) + var(--space-1));
     padding-inline: var(--space-1);
   }
 
@@ -406,21 +404,21 @@
     flex-direction: row-reverse;
   }
 
-  .under :global(button) {
+  .under > :global(button) {
     height: var(--space-5);
   }
 
   /* Out of the way until the message is pointed at, or reached with the keyboard. */
-  .actions {
-    display: flex;
-    gap: var(--space-1);
-    opacity: 0;
-  }
+  @media (hover: hover) {
+    .actions {
+      opacity: 0;
+    }
 
-  .message:hover .actions,
-  .message:focus-within .actions,
-  .actions.kept {
-    opacity: 1;
+    .message:hover .actions,
+    .message:focus-within .actions,
+    .actions:has(:popover-open) {
+      opacity: 1;
+    }
   }
 
   .jump {

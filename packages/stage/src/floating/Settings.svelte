@@ -4,6 +4,7 @@
   import type { AboutView, HerView, PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
+  import Menu from "./ui/Menu.svelte";
   import Page from "./ui/Page.svelte";
   import Row from "./ui/Row.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -150,7 +151,7 @@
 
 {#snippet actions()}
   <Button type="submit" form="ai" kind="primary" grow disabled={!ai?.canSave}>Save AI settings</Button>
-  <Button disabled={!ai?.hasKey} onclick={forgetKey}>Forget key</Button>
+  {#if ai?.hasKey}<Menu label="Actions for the AI key" items={[{ label: "Forget key", danger: true, confirm: "Forget the key?", onselect: forgetKey }]} />{/if}
 {/snippet}
 
 <Page footer={actions}>

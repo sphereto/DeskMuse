@@ -4,6 +4,7 @@
   import type { PanelBridge } from "./panelBridge";
   import Button from "./ui/Button.svelte";
   import Card from "./ui/Card.svelte";
+  import Menu from "./ui/Menu.svelte";
   import Page from "./ui/Page.svelte";
   import Row from "./ui/Row.svelte";
   import Switch from "./ui/Switch.svelte";
@@ -14,8 +15,6 @@
   let message = $state("");
   let unlockKey = $state("");
   let recoveryKey = $state("");
-  let confirming = $state(false);
-  let timer = 0;
 
   const facts = $derived(view ? splitFacts(view) : { active: [], faded: [] });
 
@@ -74,38 +73,43 @@
     if (!next.problem) unlockKey = "";
   }
 
-  // Wiping everything takes two clicks: the first asks, the second (within five seconds) does it.
   async function forgetAll(): Promise<void> {
-    window.clearTimeout(timer);
-    if (!confirming) {
-      confirming = true;
-      timer = window.setTimeout(() => (confirming = false), 5000);
-      return;
-    }
-    confirming = false;
-    if (await edit("forgetAll")) message = "Everything has been forgotten.";
+    if (!(await edit("forgetAll"))) return;
+    recoveryKey = "";
+    message = "Everything has been forgotten.";
   }
 
   onMount(() => {
     void reload().catch(failed);
-    return () => window.clearTimeout(timer);
   });
 </script>
 
-{#snippet actions()}
-  {#if view?.saved && !view.locked}
-    <Button grow onclick={showKey}>Show recovery key</Button>
-  {:else}
-    <span class="grow"></span>
-  {/if}
-  <Button kind={confirming ? "secondary" : "quiet"} tone="danger" onclick={forgetAll}>
-    {confirming ? (view?.locked ? "Delete for good?" : "Really forget all?") : "Forget everything"}
-  </Button>
+{#snippet forget(sentence: string, action: string, id: number, restore = false)}
+  <Menu
+    label="Actions for: {sentence}"
+    items={[
+      ...(restore ? [{ label: "Use again", onselect: () => edit("restore", { id }) }] : []),
+      { label: "Forget", danger: true, confirm: "Forget for good?", onselect: () => edit(action, { id }) },
+    ]}
+  />
 {/snippet}
 
-<Page footer={view ? actions : undefined}>
+{#snippet actions()}
+  <Menu
+    small
+    label="Actions for the memory"
+    items={[
+      ...(view?.saved && !view.locked ? [{ label: "Show recovery key", onselect: showKey }] : []),
+      { label: "Forget everything", danger: true, confirm: view?.locked ? "Delete it for good?" : "Really forget all of it?", onselect: forgetAll },
+    ]}
+  />
+{/snippet}
+
+{#snippet bar()}<span class="grow" role="status">{message}</span>{/snippet}
+
+<Page footer={message ? bar : undefined}>
   {#if view}
-    <Card>
+    <Card title="Memory" {actions}>
       <Row tall>
         <div class="grow">
           <label for="remember">Remember what we talk about</label>
@@ -124,12 +128,18 @@
         </div>
       </Card>
     {:else}
+      {#if recoveryKey}
+        <Card title="Recovery key">
+          <p class="mono">{recoveryKey}</p>
+          <p class="note">Write this down and keep it somewhere else. It opens the memory if Windows cannot.</p>
+        </Card>
+      {/if}
       {#if view.coming.length}
         <Card title="Coming up">
           {#each view.coming as c (c.id)}
             <Row tall>
               <span class="grow">{c.sentence}</span>
-              <Button kind="quiet" aria-label="Forget: {c.sentence}" onclick={() => edit("forgetComing", { id: c.id })}>Forget</Button>
+              {@render forget(c.sentence, "forgetComing", c.id)}
             </Row>
           {/each}
         </Card>
@@ -138,7 +148,7 @@
         {#each facts.active as f (f.id)}
           <Row tall>
             <span class="grow">{f.sentence}</span>
-            <Button kind="quiet" aria-label="Forget: {f.sentence}" onclick={() => edit("forget", { id: f.id })}>Forget</Button>
+            {@render forget(f.sentence, "forget", f.id)}
           </Row>
         {:else}
           <Row tall><span class="muted">Nothing yet. Say your name, or where you live.</span></Row>
@@ -149,23 +159,13 @@
           {#each facts.faded as f (f.id)}
             <Row tall>
               <span class="grow muted">{f.sentence}<small>{fadedReason(f)}</small></span>
-              {#if !f.superseded}
-                <Button kind="quiet" tone="accent" aria-label="Restore: {f.sentence}" onclick={() => edit("restore", { id: f.id })}>Restore</Button>
-              {/if}
-              <Button kind="quiet" aria-label="Forget: {f.sentence}" onclick={() => edit("forget", { id: f.id })}>Forget</Button>
+              {@render forget(f.sentence, "forget", f.id, !f.superseded)}
             </Row>
           {/each}
         </Card>
       {/if}
-      {#if recoveryKey}
-        <Card title="Recovery key">
-          <p class="mono">{recoveryKey}</p>
-          <p class="note">Write this down and keep it somewhere else. It opens the memory if Windows cannot.</p>
-        </Card>
-      {/if}
     {/if}
   {/if}
-  <p class="note" role="status">{message}</p>
 </Page>
 
 <style>
