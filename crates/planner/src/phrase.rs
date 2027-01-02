@@ -2,6 +2,7 @@
 //! "set a timer for 10 minutes", "add milk to my list". The rules are deliberately narrow: anything they do not clearly
 //! match is ordinary talk. What a time means is worked out in `times`.
 
+use crate::timers::{Act, Which};
 use crate::times::{
     Found, Guess, Habit, Habits, Here, Said, Words, clock, count, duration, find, in_a_row, number,
     said_at, unit_ms,
@@ -44,8 +45,10 @@ pub enum Request {
     DropNote(String),
     ShowNotes,
     Show,
-    /// How long the running timers have to go.
-    TimeLeft,
+    /// Asked for a timer without a length, with its name if it has one.
+    AskLength(String),
+    /// Something about timers that are set: how long is left, pause, five more minutes.
+    OnTimer(Act, Which),
     Undo,
     /// "Make it 6": the last thing planned, at another time.
     Move(Said),
@@ -114,7 +117,7 @@ const TRAILING: [&str; 10] = [
 ];
 
 /// The words from `start` to `stop` outside `skip`, as the subject of the reminder.
-fn subject(w: &Words, start: usize, stop: usize, skip: &[(usize, usize)]) -> String {
+pub(crate) fn subject(w: &Words, start: usize, stop: usize, skip: &[(usize, usize)]) -> String {
     let kept: Vec<&str> = (start..stop.min(w.raw.len()))
         .filter(|&i| !skip.iter().any(|s| (s.0..s.1).contains(&i)))
         .map(|i| w.raw[i])
@@ -601,6 +604,13 @@ fn change(w: &Words, i: usize) -> Option<Request> {
     only_time(w, next, false).map(Request::Move)
 }
 
+/// Something that is about a timer only if there is one it fits: "pause it", "how long on the eggs?".
+pub(crate) fn maybe_timer(text: &str) -> Option<(Act, Which)> {
+    let w = Words::new(text);
+    let i = skip_polite(&w, 0);
+    crate::timers::parse(&w, i).filter(|(_, which)| !which.named)
+}
+
 /// What the message asks for, or `None` if it is ordinary talk.
 pub fn parse(text: &str, now_ms: u64, zone: &TimeZone) -> Option<Request> {
     parse_for(text, now_ms, zone, &Habits::default())
@@ -684,22 +694,6 @@ fn parse_exactly(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> O
         return Some(Request::Show);
     }
 
-    if whole(&[
-        "time left",
-        "how long left",
-        "how long is left",
-        "how much time left",
-        "how much time is left",
-        "how long is left on the timer",
-        "how long left on the timer",
-        "how much time is left on the timer",
-        "how much time is left on my timer",
-        "how long on the timer",
-        "check the timer",
-    ]) {
-        return Some(Request::TimeLeft);
-    }
-
     // To-do list.
     if let Some(next) = w.any(i, &["todo", "to do"])
         && w.raw.get(next - 1).is_some_and(|r| r.ends_with(':'))
@@ -724,50 +718,11 @@ fn parse_exactly(text: &str, now_ms: u64, zone: &TimeZone, habits: &Habits) -> O
         }
     }
 
-    // "Set a 5 minute timer": the length comes first.
-    if let Some(next) = w.any(i, &["set a", "set an", "start a", "start an"])
-        && let Some((ms, to)) = duration(&w, next)
-        && w.at(to) == "timer"
-    {
-        let name = subject(&w, to + 1, w.low.len(), &[]);
-        return Some(Request::Timer {
-            text: if name.is_empty() {
-                "Timer".into()
-            } else {
-                name
-            },
-            due_ms: now_ms + ms,
-        });
+    if let Some(new) = crate::timers::set(&w, i, now_ms) {
+        return Some(new);
     }
-
-    // Timers.
-    let timer = w.any(
-        i,
-        &[
-            "set a timer for",
-            "set timer for",
-            "start a timer for",
-            "timer for",
-            "timer",
-        ],
-    );
-    if let Some(next) = timer {
-        return Some(match duration(&w, next) {
-            Some((ms, to)) => {
-                let name = subject(&w, to, w.low.len(), &[]);
-                Request::Timer {
-                    text: if name.is_empty() {
-                        "Timer".into()
-                    } else {
-                        name
-                    },
-                    due_ms: now_ms + ms,
-                }
-            }
-            None => Request::Unclear(
-                "How long should the timer be? Try \u{201c}timer 10 minutes\u{201d}.",
-            ),
-        });
+    if let Some((act, which)) = crate::timers::parse(&w, i).filter(|(_, which)| which.named) {
+        return Some(Request::OnTimer(act, which));
     }
 
     if let Some((habit, minutes)) = habit(&w, i) {
@@ -1392,8 +1347,14 @@ mod tests {
     fn asking_about_a_timer() {
         let z = zone();
         for text in ["How long is left?", "how much time is left on the timer"] {
-            assert_eq!(parse(text, 0, &z), Some(Request::TimeLeft), "{text}");
+            let found = parse(text, 0, &z);
+            assert!(
+                matches!(found, Some(Request::OnTimer(Act::Left, _))),
+                "{text}"
+            );
         }
+        // Only the words; whether there is such a timer is for the planner to say.
+        assert_eq!(parse("pause the music", 0, &z), None);
         assert_eq!(parse("how long is left of the film", 0, &z), None);
     }
 

@@ -2,7 +2,7 @@
 //! The rules live in the `planner` crate; this joins it to the computer's clock and time zone and to her memory's key.
 
 use memory::Memory;
-use planner::talk::Talk;
+use planner::talk::{Talk, timer_name};
 use planner::{
     Kind, Note, Planner, Reminder, Removed, Repeat, TimeZone, Todo, clock_text, when_text,
 };
@@ -25,6 +25,11 @@ pub enum PlanOp {
         text: String,
         at_ms: u64,
         repeat: Repeat,
+    },
+    /// A timer without a name is called by its length.
+    AddTimer {
+        text: String,
+        ms: u64,
     },
     AddTodo {
         text: String,
@@ -50,6 +55,20 @@ pub enum PlanOp {
     ClearFinished,
     /// Puts back what was removed last.
     PutBack,
+    PauseTimer {
+        id: u64,
+    },
+    ResumeTimer {
+        id: u64,
+    },
+    /// From its full length again.
+    RestartTimer {
+        id: u64,
+    },
+    ExtendTimer {
+        id: u64,
+        ms: u64,
+    },
     Done {
         id: u64,
     },
@@ -70,6 +89,10 @@ pub struct ReminderView {
     /// "every other day". Empty for a one-off.
     every: String,
     ringing: bool,
+    /// How long a timer was set for, or 0 if that is not known.
+    length_ms: u64,
+    /// What a paused timer has left.
+    paused_ms: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -188,6 +211,9 @@ impl Plans {
         // More than a minute late means she was not running at the time.
         let late = now_ms.saturating_sub(first.at_ms()) > 60_000 && first.rung == 1;
         let mut line = match first.kind {
+            Kind::Timer if first.text == "Timer" => {
+                format!("Time\u{2019}s up on {}!", timer_name(first))
+            }
             Kind::Timer => format!("Time\u{2019}s up: {}!", first.text),
             Kind::Reminder => format!("Reminder: {}!", first.text),
             Kind::Alarm => format!("It\u{2019}s {}!", clock_text(now_ms, &TimeZone::system())),
@@ -257,6 +283,15 @@ impl Plans {
                     .add(Kind::Reminder, &text, at_ms, repeat)
                     .map(|_| true),
             ),
+            PlanOp::AddTimer { text, ms } => {
+                let name = if text.trim().is_empty() {
+                    "Timer"
+                } else {
+                    &text
+                };
+                let due_ms = now_ms.saturating_add(ms);
+                worked(self.planner.add_timer(name, now_ms, due_ms).map(|_| true))
+            }
             PlanOp::AddTodo { text } => worked(self.planner.add_todo(&text).map(|_| true)),
             PlanOp::AddNote { text } => worked(self.planner.add_note(&text).map(|_| true)),
             PlanOp::Change {
@@ -288,6 +323,10 @@ impl Plans {
                 let gone = self.planner.take(id);
                 self.keep(gone)
             }
+            PlanOp::PauseTimer { id } => self.planner.pause(id, now_ms),
+            PlanOp::ResumeTimer { id } => self.planner.resume(id, now_ms),
+            PlanOp::RestartTimer { id } => self.planner.restart_timer(id, now_ms),
+            PlanOp::ExtendTimer { id, ms } => self.planner.extend(id, now_ms, ms),
             PlanOp::Done { id } => self.planner.done(id, now_ms, &TimeZone::system()),
             PlanOp::Snooze { id, minutes } => self.planner.snooze(id, now_ms, minutes),
         };
@@ -307,6 +346,8 @@ impl Plans {
                     repeat: r.repeat,
                     every: r.repeat.text(r.due_ms, &TimeZone::system()),
                     ringing: r.is_ringing(),
+                    length_ms: r.length_ms,
+                    paused_ms: r.paused_ms,
                 })
                 .collect(),
             todos: self.planner.todos.clone(),
@@ -371,6 +412,29 @@ mod tests {
         );
         assert!(view["problem"].is_string());
         assert_eq!(view["reminders"][0]["atMs"], NOW + 5 * HOUR);
+    }
+
+    #[test]
+    fn a_timer_is_run_from_the_panel() {
+        use serde_json::json;
+        let mut plans = Plans::open(&Memory::in_memory());
+        let view = press(
+            &mut plans,
+            json!({"type": "addTimer", "text": " ", "ms": 600_000}),
+        );
+        let id = view["reminders"][0]["id"].clone();
+        assert_eq!(view["reminders"][0]["lengthMs"], 600_000);
+        press(&mut plans, json!({"type": "pauseTimer", "id": id}));
+        let view = press(
+            &mut plans,
+            json!({"type": "extendTimer", "id": id, "ms": 60_000}),
+        );
+        assert_eq!(view["reminders"][0]["pausedMs"], 660_000);
+        assert!(plans.until_next(NOW).is_none());
+        press(&mut plans, json!({"type": "resumeTimer", "id": id}));
+        let view = press(&mut plans, json!({"type": "restartTimer", "id": id}));
+        assert_eq!(view["reminders"][0]["pausedMs"], json!(null));
+        assert_eq!(view["reminders"][0]["atMs"], NOW + 600_000);
     }
 
     #[test]

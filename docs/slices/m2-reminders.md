@@ -16,7 +16,12 @@ Say it in the chat, or use the **Plans** button.
 | `I have to call mum at 5, remind me` / `don't let me forget the bins before bed` | The same, in another order |
 | `remind me to call mum` | She asks when. `after work` or just `5` is enough |
 | `set an alarm for 6:15` / `wake me up at 7` | A reminder called "Alarm" |
-| `timer 10 minutes for the eggs` | A timer |
+| `timer 10 minutes for the eggs` / `set a tea timer for 5 minutes` | A timer, with a name if you give it one |
+| `set a pasta timer` | She asks how long |
+| `how long is left?` / `how long is left on the tea?` | What is left on every timer, or on that one |
+| `pause the tea timer` / `resume it` / `restart the timer` | Pauses it, goes on, or starts it over |
+| `add 5 minutes to the tea timer` / `take 2 minutes off it` | Changes what is left |
+| `stop the tea timer` / `stop all timers` | Stops them. `undo that` brings them back |
 | `add milk to my list` / `todo: pay rent` | A to-do |
 | `what's on my list` | She reads it back |
 | `done` / `snooze` / `snooze 30` | Answers something that is ringing |
@@ -26,11 +31,19 @@ Say it in the chat, or use the **Plans** button.
 | `I usually have dinner at 8` | She uses that from then on |
 
 In the **Plans** window everything can be added, changed and deleted by hand. **Undo** brings back what was deleted
-last, for ten seconds. Timers count down there, with **+1 min** and **Stop**. **Clear finished** empties the ticked-off
-to-dos. A repeat that only talking can set (`every 30 minutes`) is kept when its words are changed.
+last, for ten seconds. Timers can be started, paused and resumed there. Everything else you can do with something is
+behind its three dots, with what takes it away in red. **Clear finished**, behind the dots of the list, empties the
+ticked-off to-dos. A repeat that only talking can set (`every 30 minutes`) is kept when its words are changed.
 
 When something is due she waves and says it, and the chat window opens (without taking the keyboard) with **Done** and
 **Snooze**. Unanswered, she says it again every 5 minutes, 3 times in all.
+
+## Several timers
+
+- A timer goes by its name or its length: `the 10 minute timer`.
+- If more than one fits, she asks which. `tea`, `the 10 minute one` and `both` are answers.
+- `it` is the timer talked about in the last 5 minutes. Without one, `pause it` is about the music.
+- A paused timer stays paused when the app closes.
 
 ## Times she works out
 

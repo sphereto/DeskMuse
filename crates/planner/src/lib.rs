@@ -12,6 +12,7 @@ pub mod phrase;
 pub mod quick;
 mod sums;
 pub mod talk;
+mod timers;
 pub mod times;
 pub mod weather;
 mod when;
@@ -57,6 +58,12 @@ pub struct Reminder {
     pub rung: u32,
     /// When she last said it.
     pub rung_ms: u64,
+    /// How long a timer was set for. Zero for anything else, and for one saved before this was kept.
+    #[serde(default)]
+    pub length_ms: u64,
+    /// What a paused timer has left.
+    #[serde(default)]
+    pub paused_ms: Option<u64>,
 }
 
 impl Reminder {
@@ -69,8 +76,17 @@ impl Reminder {
         self.snoozed_ms.unwrap_or(self.due_ms)
     }
 
+    /// What a timer has left.
+    pub fn left_ms(&self, now_ms: u64) -> u64 {
+        self.paused_ms
+            .unwrap_or_else(|| self.at_ms().saturating_sub(now_ms))
+    }
+
     /// When she next has something to say about it, if ever.
     fn next_ring_ms(&self, zone: &TimeZone) -> Option<u64> {
+        if self.paused_ms.is_some() {
+            return None;
+        }
         // "Every 30 minutes" goes on without an answer: the next one takes the place of the last.
         if self.rung > 0 && matches!(self.repeat, Repeat::Minutes { .. }) {
             return self.repeat.next_after(self.due_ms, self.rung_ms, zone);
@@ -212,9 +228,74 @@ impl Planner {
             snoozed_ms: None,
             rung: 0,
             rung_ms: 0,
+            length_ms: 0,
+            paused_ms: None,
         });
         self.reminders.sort_by_key(Reminder::at_ms);
         Ok(id)
+    }
+
+    pub fn add_timer(&mut self, text: &str, now_ms: u64, due_ms: u64) -> Result<u64, String> {
+        let id = self.add(Kind::Timer, text, due_ms, Repeat::Once)?;
+        if let Some(r) = self.reminders.iter_mut().find(|r| r.id == id) {
+            r.length_ms = due_ms.saturating_sub(now_ms);
+        }
+        Ok(id)
+    }
+
+    /// Changes what a timer has left, and whether it runs. It no longer rings.
+    fn set_left(
+        &mut self,
+        id: u64,
+        now_ms: u64,
+        change: impl Fn(&Reminder) -> Option<(u64, bool)>,
+    ) -> bool {
+        let timer = (self.reminders.iter_mut()).find(|r| r.id == id && r.kind == Kind::Timer);
+        let Some((r, (left, paused))) = timer.and_then(|r| change(r).map(|to| (r, to))) else {
+            return false;
+        };
+        r.due_ms = now_ms.saturating_add(left);
+        r.paused_ms = paused.then_some(left);
+        (r.snoozed_ms, r.rung) = (None, 0);
+        self.reminders.sort_by_key(Reminder::at_ms);
+        true
+    }
+
+    /// Stops a running timer where it is. False for one that is ringing or already paused.
+    pub fn pause(&mut self, id: u64, now_ms: u64) -> bool {
+        self.set_left(id, now_ms, |r| {
+            (r.paused_ms.is_none() && !r.is_ringing()).then(|| (r.left_ms(now_ms), true))
+        })
+    }
+
+    pub fn resume(&mut self, id: u64, now_ms: u64) -> bool {
+        self.set_left(id, now_ms, |r| r.paused_ms.map(|left| (left, false)))
+    }
+
+    /// Starts a timer again from its full length.
+    pub fn restart_timer(&mut self, id: u64, now_ms: u64) -> bool {
+        self.set_left(id, now_ms, |r| {
+            (r.length_ms > 0).then_some((r.length_ms, false))
+        })
+    }
+
+    /// Gives a timer more time. One that has ended starts again with just that.
+    pub fn extend(&mut self, id: u64, now_ms: u64, more_ms: u64) -> bool {
+        self.set_left(id, now_ms, |r| {
+            let left = if r.is_ringing() { 0 } else { r.left_ms(now_ms) };
+            Some((left.saturating_add(more_ms), r.paused_ms.is_some()))
+        })
+    }
+
+    /// Takes time off a timer. False if that would leave nothing.
+    pub fn shorten(&mut self, id: u64, now_ms: u64, less_ms: u64) -> bool {
+        self.set_left(id, now_ms, |r| {
+            let left = r
+                .left_ms(now_ms)
+                .checked_sub(less_ms)
+                .filter(|left| *left > 0)?;
+            Some((left, r.paused_ms.is_some()))
+        })
     }
 
     pub fn add_todo(&mut self, text: &str) -> Result<u64, String> {
@@ -382,7 +463,7 @@ impl Planner {
             return false;
         };
         (r.due_ms, r.repeat) = (due_ms, repeat);
-        (r.snoozed_ms, r.rung) = (None, 0);
+        (r.snoozed_ms, r.rung, r.paused_ms) = (None, 0, None);
         self.reminders.sort_by_key(Reminder::at_ms);
         true
     }
@@ -482,6 +563,49 @@ mod tests {
         p.done(id, DAY + 11 * MIN, &utc());
         assert_eq!(p.reminders[0].due_ms, 2 * DAY);
         assert!(!p.reminders[0].is_ringing());
+    }
+
+    #[test]
+    fn a_paused_timer_waits_and_goes_on_with_what_was_left() {
+        let mut p = Planner::new();
+        let id = p.add_timer("tea", MIN, 11 * MIN).unwrap();
+        assert!(p.pause(id, 5 * MIN));
+        assert!(!p.pause(id, 6 * MIN));
+        assert_eq!(
+            (p.next_ring_ms(&utc()), p.reminders[0].left_ms(99 * MIN)),
+            (None, 6 * MIN)
+        );
+        // Through a restart of the app too.
+        let mut p = Planner::from_json(&p.to_json()).unwrap();
+        p.restart();
+        assert_eq!(p.ring(500 * MIN, &utc()), []);
+        assert!(p.extend(id, 500 * MIN, MIN));
+        assert!(p.resume(id, 600 * MIN));
+        assert!(!p.resume(id, 600 * MIN));
+        assert_eq!(p.next_ring_ms(&utc()), Some(607 * MIN));
+        assert!(!p.shorten(id, 600 * MIN, 7 * MIN));
+        assert!(p.shorten(id, 600 * MIN, 2 * MIN));
+        assert_eq!(p.ring(605 * MIN, &utc()).len(), 1);
+        // Two more minutes after it rang, and from the start.
+        assert!(!p.pause(id, 605 * MIN));
+        assert!(p.extend(id, 606 * MIN, 2 * MIN));
+        assert_eq!(p.next_ring_ms(&utc()), Some(608 * MIN));
+        assert!(p.restart_timer(id, 607 * MIN));
+        assert_eq!(p.next_ring_ms(&utc()), Some(617 * MIN));
+        let other = p.add(Kind::Reminder, "x", MIN, Repeat::Once).unwrap();
+        assert!(!p.pause(other, 0));
+    }
+
+    #[test]
+    fn timers_saved_before_pausing_existed_still_open() {
+        let mut p = Planner::new();
+        p.add_timer("tea", 0, MIN).unwrap();
+        let mut old: serde_json::Value = serde_json::from_slice(&p.to_json()).unwrap();
+        let timer = old["reminders"][0].as_object_mut().unwrap();
+        timer.remove("lengthMs");
+        timer.remove("pausedMs");
+        let p = Planner::from_json(old.to_string().as_bytes()).unwrap();
+        assert_eq!(p.next_ring_ms(&utc()), Some(MIN));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! Planning by talking: what she answers, what she asks back, and what "make it 6" and "cancel that" refer to.
 
 use crate::phrase::{self, ASK_WHAT, ASK_WHEN, ASK_WHEN_ALARM, DEFAULT_SNOOZE, Request, Wanted};
+use crate::timers::{self, Act, UNNAMED, Which};
 use crate::times::{Found, Guess, Habit, Said};
 use crate::when::{Repeat, clock_text, listed, minutes_text, when_text};
 use crate::{Kind, Planner, Reminder, duration_text, quick};
@@ -14,8 +15,14 @@ const CHANGE_MS: u64 = 5 * 60_000;
 const MOST_WORDS: usize = 15;
 
 enum Question {
-    When { text: String, alarm: bool },
+    When {
+        text: String,
+        alarm: bool,
+    },
     What(Found),
+    /// How long a new timer should be.
+    Length(String),
+    Which(Act),
 }
 
 /// The last thing planned here.
@@ -31,8 +38,10 @@ struct Last {
 pub struct Talk {
     asked: Option<(Question, u64)>,
     last: Option<Last>,
+    /// The timer talked about last, for "pause it", and when that was.
+    timer: Option<(u64, u64)>,
     /// What was cancelled last, for "undo that".
-    removed: Option<Reminder>,
+    removed: Vec<Reminder>,
     /// She has explained how to correct a guess.
     hinted: bool,
 }
@@ -144,6 +153,13 @@ impl Talk {
         {
             return Some(reply);
         }
+        // With something ringing, "5 more minutes" is an answer to that.
+        if !planner.is_ringing()
+            && let Some((act, which)) = phrase::maybe_timer(text)
+            && let Some(reply) = self.on_timer(planner, act, &which, now_ms, zone)
+        {
+            return Some(reply);
+        }
         let request = phrase::parse_for(text, now_ms, zone, &planner.habits)?;
         self.carry_out(planner, request, text, now_ms, zone)
     }
@@ -168,6 +184,19 @@ impl Talk {
                     return Some(ASK_WHAT.into());
                 }
                 Some(self.plan(planner, &what, found, alarm, None, now_ms, zone))
+            }
+            Question::Length(name) => {
+                let due_ms = now_ms.checked_add(timers::length_answer(text)?)?;
+                Some(self.new_timer(planner, &name, due_ms, now_ms, zone))
+            }
+            Question::Which(act) => {
+                let which = timers::which_answer(text)?;
+                let clear = which.all || which.length_ms.is_some() || !which.about.is_empty();
+                let found = Which {
+                    named: false,
+                    ..which
+                };
+                clear.then(|| self.on_timer(planner, act, &found, now_ms, zone))?
             }
             Question::What(found) => {
                 let other = phrase::parse_for(text, now_ms, zone, &planner.habits).is_some()
@@ -243,7 +272,7 @@ impl Talk {
             at_ms: now_ms,
             said: said.map(str::to_string),
         });
-        self.removed = None;
+        self.removed.clear();
     }
 
     /// What "it" is: the last thing planned, if that was just now and it is still there.
@@ -332,14 +361,10 @@ impl Talk {
                 self.remember(ids, None, now_ms);
                 format!("Okay: \u{201c}{what}\u{201d}, {}.", listed(&times))
             }
-            Request::Timer { text, due_ms } => {
-                match planner.add(Kind::Timer, &text, due_ms, Repeat::Once) {
-                    Ok(id) => {
-                        self.remember(vec![id], None, now_ms);
-                        format!("Timer set. It ends at {}.", clock_text(due_ms, zone))
-                    }
-                    Err(why) => format!("I couldn\u{2019}t: {why}."),
-                }
+            Request::Timer { text, due_ms } => self.new_timer(planner, &text, due_ms, now_ms, zone),
+            Request::AskLength(name) => {
+                self.asked = Some((Question::Length(name), now_ms));
+                "How long should the timer be?".into()
             }
             Request::Todo(item) => match planner.add_todo(&item) {
                 Ok(id) => {
@@ -349,9 +374,16 @@ impl Talk {
                 Err(why) => format!("I couldn\u{2019}t: {why}."),
             },
             Request::Undo => {
-                if let Some(back) = self.removed.take() {
-                    let line = format!("Okay, \u{201c}{}\u{201d} is back.", back.text);
-                    planner.reminders.push(back);
+                let back = std::mem::take(&mut self.removed);
+                if !back.is_empty() {
+                    let line = match back.as_slice() {
+                        [one] if one.kind == Kind::Timer => {
+                            format!("Okay, {} is back.", timer_name(one))
+                        }
+                        [one] => format!("Okay, \u{201c}{}\u{201d} is back.", one.text),
+                        _ => "Okay, they\u{2019}re back.".into(),
+                    };
+                    planner.reminders.extend(back);
                     planner.reminders.sort_by_key(Reminder::at_ms);
                     line
                 } else {
@@ -365,7 +397,18 @@ impl Talk {
             }
             Request::Move(said) => self.change(planner, &said, now_ms, zone)?,
             Request::Later(ms) => {
-                let r = self.recent(planner, now_ms)?;
+                let Some(r) = self
+                    .recent(planner, now_ms)
+                    .filter(|r| r.kind != Kind::Timer)
+                else {
+                    return self.on_timer(
+                        planner,
+                        Act::Extend(ms),
+                        &Which::default(),
+                        now_ms,
+                        zone,
+                    );
+                };
                 let (id, repeat) = (r.id, r.repeat);
                 let due_ms = r.at_ms().checked_add(ms)?;
                 self.moved(planner, id, due_ms, repeat, now_ms, zone)
@@ -426,8 +469,146 @@ impl Talk {
                 }
             }
             Request::Show => summary(planner, now_ms, zone),
-            Request::TimeLeft => time_left(planner, now_ms),
+            Request::OnTimer(act, which) => self.on_timer(planner, act, &which, now_ms, zone)?,
             Request::Unclear(question) => question.into(),
+        })
+    }
+
+    fn new_timer(
+        &mut self,
+        planner: &mut Planner,
+        name: &str,
+        due_ms: u64,
+        now_ms: u64,
+        zone: &TimeZone,
+    ) -> String {
+        let name = if name.is_empty() { UNNAMED } else { name };
+        match planner.add_timer(name, now_ms, due_ms) {
+            Ok(id) => {
+                self.remember(vec![id], None, now_ms);
+                self.timer = Some((id, now_ms));
+                format!("Timer set. It ends at {}.", clock_text(due_ms, zone))
+            }
+            Err(why) => format!("I couldn\u{2019}t: {why}."),
+        }
+    }
+
+    /// Does something with the timers that are set. `None` if this was not about one after all.
+    fn on_timer(
+        &mut self,
+        planner: &mut Planner,
+        act: Act,
+        which: &Which,
+        now_ms: u64,
+        zone: &TimeZone,
+    ) -> Option<String> {
+        let bare = which.about.is_empty() && which.length_ms.is_none() && !which.all;
+        let fits: Vec<Reminder> = (planner.reminders.iter())
+            .filter(|r| is_about(r, which))
+            .cloned()
+            .collect();
+        if fits.is_empty() {
+            return which.named.then(|| {
+                let others = planner.reminders.iter().any(|r| r.kind == Kind::Timer);
+                match (others, which.length_ms) {
+                    (false, _) => "There\u{2019}s no timer running.".into(),
+                    (_, Some(ms)) => format!("There\u{2019}s no {} timer.", length_name(ms)),
+                    _ => format!(
+                        "There\u{2019}s no timer for \u{201c}{}\u{201d}.",
+                        which.about
+                    ),
+                }
+            });
+        }
+        // "It" is the one just talked about.
+        let recent = self
+            .timer
+            .filter(|(_, at)| now_ms.saturating_sub(*at) <= CHANGE_MS)
+            .map(|(id, _)| id);
+        let it = bare && !which.named;
+        if it && !fits.iter().any(|r| Some(r.id) == recent) {
+            return None;
+        }
+        let mut can: Vec<Reminder> = (fits.iter())
+            .filter(|r| match act {
+                Act::Pause => r.paused_ms.is_none() && !r.is_ringing(),
+                Act::Resume => r.paused_ms.is_some(),
+                Act::Restart => r.length_ms > 0,
+                Act::Left | Act::Shorten(_) => !r.is_ringing(),
+                Act::Extend(_) | Act::Stop => true,
+            })
+            .filter(|r| !it || Some(r.id) == recent)
+            .cloned()
+            .collect();
+        // "Stop the timer" is about the one that is ringing.
+        if act == Act::Stop && bare && can.iter().any(Reminder::is_ringing) {
+            can.retain(Reminder::is_ringing);
+            can.truncate(1);
+        }
+        if can.is_empty() {
+            return Some(match act {
+                Act::Resume => "It\u{2019}s already running.".into(),
+                Act::Pause if fits.iter().any(|r| r.paused_ms.is_some()) => {
+                    "It\u{2019}s already paused.".into()
+                }
+                Act::Restart => "I don\u{2019}t know how long that one was.".into(),
+                _ => "It has just ended.".into(),
+            });
+        }
+        if act == Act::Left {
+            if let [one] = can.as_slice() {
+                self.timer = Some((one.id, now_ms));
+            }
+            return Some(time_left(&can, now_ms));
+        }
+        if can.len() > 1 && !which.all {
+            self.asked = Some((Question::Which(act), now_ms));
+            return Some(format!("Which one? {}", time_left(&can, now_ms)));
+        }
+
+        // "Undo that" takes back a cancelled timer, but must not delete one that was only paused.
+        self.last = None;
+        self.removed.clear();
+        self.timer = Some((can[0].id, now_ms));
+        let mut done = 0;
+        for r in &can {
+            done += usize::from(match act {
+                Act::Left => false,
+                Act::Pause => planner.pause(r.id, now_ms),
+                Act::Resume => planner.resume(r.id, now_ms),
+                Act::Restart => planner.restart_timer(r.id, now_ms),
+                Act::Extend(ms) => planner.extend(r.id, now_ms, ms),
+                Act::Shorten(ms) => planner.shorten(r.id, now_ms, ms),
+                Act::Stop => {
+                    if !r.is_ringing() {
+                        self.removed.push(r.clone());
+                    }
+                    planner.remove(r.id)
+                }
+            });
+        }
+        if can.len() > 1 {
+            let what = match act {
+                Act::Pause => "paused",
+                Act::Resume => "running again",
+                Act::Restart => "starting over",
+                Act::Stop => "stopped",
+                _ => "changed",
+            };
+            return Some(format!("Okay, {done} timers {what}."));
+        }
+        let name = timer_name(&can[0]);
+        let now = planner.reminders.iter().find(|r| r.id == can[0].id);
+        let left = now.map_or_else(String::new, |r| duration_text(r.left_ms(now_ms)));
+        let ends = now.map_or_else(String::new, |r| clock_text(r.at_ms(), zone));
+        Some(match act {
+            Act::Stop if can[0].is_ringing() => "Okay, that\u{2019}s off.".into(),
+            Act::Stop => format!("Okay, I stopped {name}."),
+            Act::Shorten(_) if done == 0 => format!("There\u{2019}s only {left} left on {name}."),
+            Act::Pause => format!("Paused {name} with {left} left."),
+            Act::Resume => format!("Okay, {name} is running again. It ends at {ends}."),
+            Act::Restart => format!("Okay, {name} starts over. It ends at {ends}."),
+            _ => format!("Okay, {left} left on {name}."),
         })
     }
 
@@ -496,7 +677,7 @@ impl Talk {
             }
             Some(one) => {
                 planner.remove(one.id);
-                self.removed = Some(one.clone());
+                self.removed = vec![one.clone()];
                 self.last = None;
                 let (text, when) = (&one.text, time_text(one.at_ms(), one.repeat, now_ms, zone));
                 format!("Okay, I took off \u{201c}{text}\u{201d}, {when}.")
@@ -575,28 +756,60 @@ fn snooze(planner: &mut Planner, minutes: u32, now_ms: u64, zone: &TimeZone) -> 
     format!("Okay, I\u{2019}ll say it again in {minutes} minute{plural}.")
 }
 
-/// How long each running timer has to go, soonest first.
-fn time_left(planner: &Planner, now_ms: u64) -> String {
-    let left: Vec<String> = planner
-        .reminders
+/// The length of a timer as part of its name: "10 minute".
+fn length_name(ms: u64) -> String {
+    let words = duration_text(ms);
+    let parts: Vec<&str> = words.split(' ').map(|w| w.trim_end_matches('s')).collect();
+    parts.join(" ")
+}
+
+/// "the tea timer", "the 10 minute timer".
+pub fn timer_name(r: &Reminder) -> String {
+    let text = r.text.trim_start_matches("the ").trim_start_matches("my ");
+    match (r.text == UNNAMED, r.length_ms) {
+        (false, _) => format!("the {text} timer"),
+        (true, 0) => "the timer".into(),
+        (true, ms) => format!("the {} timer", length_name(ms)),
+    }
+}
+
+fn is_about(r: &Reminder, which: &Which) -> bool {
+    let stem = |w: String| w.strip_suffix('s').map(str::to_string).unwrap_or(w);
+    let has: Vec<String> = telling_words(&r.text).into_iter().map(stem).collect();
+    r.kind == Kind::Timer
+        && which.length_ms.is_none_or(|ms| r.length_ms == ms)
+        && telling_words(&which.about)
+            .into_iter()
+            .all(|w| has.contains(&stem(w)))
+}
+
+/// What the timers have left, soonest first.
+fn time_left(timers: &[Reminder], now_ms: u64) -> String {
+    let alone = timers.len() == 1;
+    let mut left: Vec<String> = timers
         .iter()
-        .filter(|r| r.kind == Kind::Timer && !r.is_ringing())
-        .take(3)
+        .take(4)
         .map(|r| {
-            let time = duration_text(r.at_ms().saturating_sub(now_ms));
-            // A timer without a name is stored as "Timer".
-            if r.text == "Timer" {
-                format!("{time} left")
+            let time = duration_text(r.left_ms(now_ms));
+            let paused = if r.paused_ms.is_some() {
+                ", paused"
             } else {
-                format!("{time} left on {}", r.text)
+                ""
+            };
+            if alone && r.text == UNNAMED {
+                format!("{time} left{paused}")
+            } else {
+                format!("{time} left on {}{paused}", timer_name(r))
             }
         })
         .collect();
-    if left.is_empty() {
-        "There\u{2019}s no timer running.".into()
-    } else {
-        format!("{}.", left.join(", "))
+    if timers.len() > left.len() {
+        left.push(format!(
+            "and {} more under Plans",
+            timers.len() - left.len()
+        ));
     }
+    format!("{}.", left.join("; "))
 }
 
 /// A short answer to "what's on my list?"; the panel has everything.
@@ -605,7 +818,12 @@ fn summary(planner: &Planner, now_ms: u64, zone: &TimeZone) -> String {
         .reminders
         .iter()
         .take(3)
-        .map(|r| format!("{} {}", r.text, when_text(r.at_ms(), now_ms, zone)))
+        .map(|r| match r.kind {
+            Kind::Timer if !r.is_ringing() => time_left(std::slice::from_ref(r), now_ms)
+                .trim_end_matches('.')
+                .to_string(),
+            _ => format!("{} {}", r.text, when_text(r.at_ms(), now_ms, zone)),
+        })
         .collect();
     let todos: Vec<&str> = planner
         .todos
@@ -674,6 +892,92 @@ mod tests {
                 .collect();
             all.join("; ")
         }
+    }
+
+    #[test]
+    fn several_timers_at_once() {
+        let mut chat = Chat::new();
+        for (said, answer) in [
+            ("pause the timer", "There\u{2019}s no timer running."),
+            ("pause it", "-"),
+            (
+                "set a tea timer for 5 minutes",
+                "Timer set. It ends at 3:05 PM.",
+            ),
+            (
+                "pause it",
+                "Paused the tea timer with 4 minutes 55 seconds left.",
+            ),
+            ("pause the timer", "It\u{2019}s already paused."),
+            (
+                "resume the timer",
+                "Okay, the tea timer is running again. It ends at 3:05 PM.",
+            ),
+            (
+                "set a timer for 10 minutes",
+                "Timer set. It ends at 3:10 PM.",
+            ),
+            ("pause the music", "-"),
+            (
+                "how long is left?",
+                "4 minutes 40 seconds left on the tea timer; 9 minutes 50 seconds left on the 10 minute timer.",
+            ),
+            (
+                "how long is left on the tea?",
+                "4 minutes 35 seconds left on the tea timer.",
+            ),
+            (
+                "add 2 minutes to it",
+                "Okay, 6 minutes 30 seconds left on the tea timer.",
+            ),
+            (
+                "pause the timer",
+                "Which one? 6 minutes 25 seconds left on the tea timer; 9 minutes 35 seconds left on the 10 minute timer.",
+            ),
+            (
+                "the 10 minute one",
+                "Paused the 10 minute timer with 9 minutes 30 seconds left.",
+            ),
+            (
+                "take 9 minutes off the tea timer",
+                "There\u{2019}s only 6 minutes 15 seconds left on the tea timer.",
+            ),
+            (
+                "pause the pasta timer",
+                "There\u{2019}s no timer for \u{201c}pasta\u{201d}.",
+            ),
+            ("stop all timers", "Okay, 2 timers stopped."),
+            ("undo that", "Okay, they\u{2019}re back."),
+            ("stop the tea timer", "Okay, I stopped the tea timer."),
+            (
+                "restart the timer",
+                "Okay, the 10 minute timer starts over. It ends at 3:11 PM.",
+            ),
+        ] {
+            assert_eq!(chat.say(said), answer, "{said}");
+        }
+        // Undoing is for what was cancelled: a timer that was only changed stays.
+        assert_eq!(chat.say("undo that"), "-");
+        assert_eq!(chat.planner.reminders.len(), 1);
+    }
+
+    #[test]
+    fn a_timer_without_a_length_is_asked_about() {
+        let mut chat = Chat::new();
+        assert_eq!(
+            chat.say("set a pasta timer"),
+            "How long should the timer be?"
+        );
+        assert_eq!(chat.say("um, 8 minutes"), "Timer set. It ends at 3:08 PM.");
+        assert_eq!(chat.planner.reminders[0].text, "pasta");
+        // Once it rings, more time starts it again.
+        chat.now += 8 * MIN;
+        chat.planner.ring(chat.now, &chat.zone);
+        assert!(
+            chat.say("add 2 minutes to the pasta timer")
+                .starts_with("Okay, 2 minutes left")
+        );
+        assert!(!chat.planner.is_ringing());
     }
 
     #[test]
