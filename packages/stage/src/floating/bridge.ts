@@ -7,10 +7,12 @@
 //   out: "ui-sent" {id,text} a message typed or spoken at the input bar
 //   out: "ui-failed" {id}    that message could not be sent
 //   out: "ui-state" {state}  idle | listening | thinking | error
+//   in:  "history-cleared"   the saved conversation was deleted
+//   in:  "history-changed"   some of it may have been
 //   in:  "ui-mic"            start or stop listening (the wheel around the character)
 
 import type { AiView } from "../chatlog";
-import { earlierLines, type MemoryView } from "../memoryview";
+import type { HistoryOp, HistoryPage } from "./messages";
 
 export type InputState = "idle" | "listening" | "thinking" | "error";
 
@@ -23,6 +25,8 @@ export interface Events {
   "ai-changed": unknown;
   written: { title: string; text: string };
   "ui-mic": unknown;
+  "history-cleared": unknown;
+  "history-changed": unknown;
 }
 
 export interface Bridge {
@@ -31,7 +35,8 @@ export interface Bridge {
   send(text: string): Promise<void>;
   listenStart(): Promise<void>;
   listenStop(): Promise<string>;
-  earlier(): Promise<{ from: "you" | "her"; text: string }[]>;
+  /** Reads the saved conversation, or deletes from it. */
+  history(op: HistoryOp): Promise<HistoryPage>;
   aiStatus(): Promise<AiView | null>;
   toggleHistory(): void;
   hideHistory(): void;
@@ -54,10 +59,7 @@ async function tauriBridge(): Promise<Bridge> {
     send: (text) => invoke("chat_send", { text }),
     listenStart: () => invoke("listen_start"),
     listenStop: () => invoke<string>("listen_stop"),
-    earlier: async () => {
-      const view = await invoke<MemoryView>("memory_get").catch(() => null);
-      return view ? earlierLines(view) : [];
-    },
+    history: (op) => invoke<HistoryPage>("history", { op }),
     aiStatus: () => invoke<AiView>("ai_status").catch(() => null),
     toggleHistory: () => void invoke("ui_history_toggle"),
     hideHistory: () => void invoke("ui_history_hide"),
@@ -116,7 +118,7 @@ function demoBridge(): Bridge {
     },
     listenStart: async () => {},
     listenStop: async () => "This is what I said out loud",
-    earlier: async () => [],
+    history: async () => ({ turns: [], more: false }),
     aiStatus: async () => null,
     toggleHistory: () => toParent("toggle"),
     hideHistory: () => toParent("hide"),

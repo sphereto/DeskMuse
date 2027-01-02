@@ -24,7 +24,7 @@ use provider::prompt::{Moment, Persona};
 use provider::settings::Settings;
 use provider::setup::{self, Setup};
 use provider::{Provider, ProviderError, Reply, Request};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sim::SimProfile;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -161,6 +161,11 @@ enum Command {
         op: MemoryOp,
         reply: Sender<MemoryView>,
     },
+    /// The history window: read the transcript, or delete from it.
+    History {
+        op: HistoryOp,
+        reply: Sender<HistoryView>,
+    },
     /// Reminders and the to-do list: look, or change something.
     Plans {
         op: PlanOp,
@@ -287,6 +292,16 @@ impl EngineHandle {
         let (reply, answer) = mpsc::channel();
         self.commands
             .send(Command::Memory { op, reply })
+            .map_err(|_| "the engine has stopped".to_string())?;
+        answer
+            .recv_timeout(Duration::from_secs(2))
+            .map_err(|_| "the engine did not answer".to_string())
+    }
+
+    pub fn history(&self, op: HistoryOp) -> Result<HistoryView, String> {
+        let (reply, answer) = mpsc::channel();
+        self.commands
+            .send(Command::History { op, reply })
             .map_err(|_| "the engine has stopped".to_string())?;
         answer
             .recv_timeout(Duration::from_secs(2))
@@ -494,6 +509,33 @@ pub enum MemoryOp {
     Unlock(String),
 }
 
+/// What the history window can ask for.
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum HistoryOp {
+    /// A page of exchanges from before a moment, all of them or the ones with these words.
+    Read { before_ms: u64, words: String },
+    /// Delete the exchange that began with these words, said between two moments.
+    Forget {
+        from_ms: u64,
+        until_ms: u64,
+        user: String,
+    },
+    /// Delete every exchange. What she learned from them stays.
+    Clear,
+}
+
+#[derive(Serialize)]
+pub struct HistoryView {
+    turns: Vec<TurnView>,
+    /// There are older ones.
+    more: bool,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FactView {
@@ -542,6 +584,8 @@ pub struct MemoryView {
     problem: Option<String>,
 }
 
+/// How many exchanges the history window reads at a time.
+const HISTORY_PAGE: usize = 40;
 /// How many recent exchanges the chat window may show when it opens.
 const RECENT_TURNS: usize = 12;
 /// How many remembered facts go into an AI prompt.
@@ -1776,6 +1820,45 @@ fn run(
                 let _ = app.emit("plans-changed", ());
             }
             let _ = reply.send(view);
+        } else if let Some(Command::History { op, reply }) = command {
+            let (mut before, mut find) = (u64::MAX, String::new());
+            let changed = match op {
+                HistoryOp::Read { before_ms, words } => {
+                    (before, find) = (before_ms, words);
+                    false
+                }
+                HistoryOp::Forget {
+                    from_ms,
+                    until_ms,
+                    user,
+                } => services.memory.forget_turn(from_ms, until_ms, &user),
+                HistoryOp::Clear => {
+                    let _ = app.emit("history-cleared", ());
+                    services.memory.forget_turns()
+                }
+            };
+            if changed {
+                after_memory_change(brain, &services.memory, unix_ms());
+                // The AI's short-term conversation starts again from what is left.
+                if let Some(state) = ai.as_mut() {
+                    state.ai.forget_history();
+                    if services.memory.enabled() {
+                        for turn in services.memory.recent_turns(4) {
+                            state.ai.remember(&turn.user, &turn.her);
+                        }
+                    }
+                }
+            }
+            let (turns, more) = services.memory.find_turns(before, &find, HISTORY_PAGE);
+            let turns = turns
+                .into_iter()
+                .map(|t| TurnView {
+                    at_ms: t.at_ms,
+                    user: t.user.clone(),
+                    her: t.her.clone(),
+                })
+                .collect();
+            let _ = reply.send(HistoryView { turns, more });
         } else if let Some(Command::Memory { op, reply }) = command {
             let now = unix_ms();
             // Something being forgotten must not ride along in the AI's short-term conversation either.
@@ -1811,6 +1894,7 @@ fn run(
                 MemoryOp::Restore(id) => services.memory.restore(id, now),
                 MemoryOp::ForgetAll => {
                     services.memory.forget_all();
+                    let _ = app.emit("history-cleared", ());
                     if let Some(heart) = &mut services.heart {
                         heart.forget_all();
                     }
@@ -1819,6 +1903,8 @@ fn run(
                 }
             };
             if changed {
+                // Forgetting a fact takes the lines that mention it along, and unlocking brings them all back.
+                let _ = app.emit("history-changed", ());
                 after_memory_change(brain, &services.memory, now);
                 // Unlocking makes the saved plans readable again.
                 services.plans.reload(&services.memory);

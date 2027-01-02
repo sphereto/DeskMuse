@@ -561,6 +561,15 @@ fn memory_get(engine: State<'_, engine::EngineHandle>) -> Result<engine::MemoryV
     engine.memory(engine::MemoryOp::View)
 }
 
+/// The history window: reads the saved conversation in pages, searches it, and deletes from it.
+#[tauri::command]
+fn history(
+    op: engine::HistoryOp,
+    engine: State<'_, engine::EngineHandle>,
+) -> Result<engine::HistoryView, String> {
+    engine.history(op)
+}
+
 /// Changes her memory: `forget` and `restore` act on one fact (`id`), `forgetComing` on something coming up, `forgetAll` on everything, `unlock` opens a
 /// locked memory with the recovery `key`, and `recoveryKey` asks to see that key.
 #[tauri::command]
@@ -1059,6 +1068,7 @@ fn main() {
             her_get,
             her_set,
             autostart_set,
+            history,
             plans_get,
             plans_edit,
             helper_edit,

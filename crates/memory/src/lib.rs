@@ -579,6 +579,28 @@ impl Memory {
         &self.data.turns[start..]
     }
 
+    /// The newest `limit` exchanges from before `before_ms`, oldest first, and whether there are more. With `words`, only
+    /// exchanges that hold every one of them, in either half and in any case.
+    pub fn find_turns(&self, before_ms: u64, words: &str, limit: usize) -> (Vec<&Turn>, bool) {
+        let words: Vec<String> = words.split_whitespace().map(str::to_lowercase).collect();
+        let mut found = self
+            .data
+            .turns
+            .iter()
+            .rev()
+            .filter(|t| t.at_ms < before_ms)
+            .filter(|t| {
+                if words.is_empty() {
+                    return true;
+                }
+                let (user, her) = (t.user.to_lowercase(), t.her.to_lowercase());
+                words.iter().all(|w| user.contains(w) || her.contains(w))
+            });
+        let mut page: Vec<&Turn> = found.by_ref().take(limit).collect();
+        page.reverse();
+        (page, found.next().is_some())
+    }
+
     /// The oldest thing she remembers.
     pub fn known_since(&self) -> Option<u64> {
         let facts = self.data.facts.iter().map(|f| f.first_ms);
@@ -632,6 +654,22 @@ impl Memory {
             .turns
             .retain(|t| !mentions(&t.user, &fact.value) && !mentions(&t.her, &fact.value));
         true
+    }
+
+    /// Deletes the exchange that began with these words, said between two moments (both included). What she learned from
+    /// it stays: that is what [`Memory::forget`] is for.
+    pub fn forget_turn(&mut self, from_ms: u64, until_ms: u64, user: &str) -> bool {
+        let user = user.trim();
+        let found = (self.data.turns.iter())
+            .position(|t| (from_ms..=until_ms).contains(&t.at_ms) && t.user == user);
+        found.map(|at| self.data.turns.remove(at)).is_some()
+    }
+
+    /// Deletes the whole transcript and keeps the facts.
+    pub fn forget_turns(&mut self) -> bool {
+        let any = !self.data.turns.is_empty();
+        self.data.turns.clear();
+        any
     }
 
     /// Deletes everything: facts, transcript, and any older copies beside them. This also ends a lock, by deleting
@@ -1018,6 +1056,53 @@ mod tests {
         let kept: Vec<&str> = m.recent_turns(10).iter().map(|t| t.user.as_str()).collect();
         assert_eq!(kept, ["sit here instead"]);
         assert!(!m.forget(id));
+    }
+
+    #[test]
+    fn the_transcript_is_read_in_pages_and_searched() {
+        let mut m = Memory::in_memory();
+        for n in 0..5 {
+            m.record_turn(
+                T0 + n,
+                &format!("line {n}"),
+                if n % 2 == 0 { "Tea TIME" } else { "ok" },
+            );
+        }
+        let said = |found: (Vec<&Turn>, bool)| {
+            let lines: Vec<String> = found.0.iter().map(|t| t.user.clone()).collect();
+            (lines.join(","), found.1)
+        };
+        assert_eq!(
+            said(m.find_turns(u64::MAX, "", 2)),
+            ("line 3,line 4".into(), true)
+        );
+        assert_eq!(
+            said(m.find_turns(T0 + 2, "", 2)),
+            ("line 0,line 1".into(), false)
+        );
+        assert_eq!(
+            said(m.find_turns(u64::MAX, " time LINE ", 9)).0,
+            "line 0,line 2,line 4"
+        );
+        assert_eq!(said(m.find_turns(u64::MAX, "tea 2", 9)).0, "line 2");
+        assert_eq!(
+            said(m.find_turns(u64::MAX, "coffee", 9)),
+            (String::new(), false)
+        );
+    }
+
+    #[test]
+    fn one_exchange_is_deleted_and_the_facts_stay() {
+        let mut m = Memory::in_memory();
+        m.record(T0, "I like tea", "Noted.");
+        m.record(T0 + 10, "hello", "Hi.");
+        m.record(T0 + 20, "hello", "Again?");
+        assert!(!m.forget_turn(T0, T0 + 30, "hell"));
+        assert!(m.forget_turn(T0 + 15, T0 + 30, " hello "));
+        assert_eq!(m.recent_turns(9).last().unwrap().her, "Hi.");
+        assert!(m.forget_turns());
+        assert!(!m.forget_turns());
+        assert_eq!((m.turn_count(), m.all(T0).len()), (0, 1));
     }
 
     #[test]
