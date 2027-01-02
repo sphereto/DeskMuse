@@ -2904,7 +2904,7 @@ version = "0.0.0"
 dependencies = [
  "overlay-core",
  "windows",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
